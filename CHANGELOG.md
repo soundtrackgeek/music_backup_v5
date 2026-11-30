@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.222.0] - 2026-11-30
+
+### Changed
+
+- Updated the **Album Score** formula to weight loved tracks by **density × log volume**: `((effective_album_rating * 0.5) + (ae_ratio * 100) + (tmoe_minutes * 0.3)) / 10 + (loved_tracks / total_tracks) * ln(1 + loved_tracks) * 30`. This keeps loved tracks central while preventing long tracklists from outranking tighter albums with a higher share of loved tracks.
+- Added database migration **v72** to automatically recalculate saved `album_score` values (and the latest import run's `average_album_score`) with the new formula on startup.
+
 ## [0.221.1] - 2026-11-27
 
 ### Fixed

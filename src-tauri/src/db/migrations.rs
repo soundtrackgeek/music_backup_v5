@@ -14,7 +14,7 @@
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
-pub(super) const LATEST_SCHEMA_VERSION: i32 = 71;
+pub(super) const LATEST_SCHEMA_VERSION: i32 = 72;
 
 type StepFn = fn(&Connection) -> Result<()>;
 type VerifyFn = fn(&Connection) -> Result<bool>;
@@ -215,7 +215,63 @@ const MIGRATIONS: &[Migration] = &[
         up: crate::singles::install_original_year_recheck,
         verify: Some(phase_seventy_schema_exists),
     },
+    Migration {
+        version: 72,
+        description: "recalculate album scores with density x log-volume formula",
+        up: recalculate_album_scores_density_log,
+        verify: Some(phase_seventy_schema_exists),
+    },
 ];
+
+fn recalculate_album_scores_density_log(conn: &Connection) -> Result<()> {
+    if !super::schema_table_exists(conn, "albums")? {
+        return Ok(());
+    }
+    let rows: Vec<(String, i32, f64, i64, u32, u32)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, effective_album_rating, ae_ratio, tmoe_seconds, total_tracks, loved_tracks
+                 FROM albums
+                 WHERE effective_album_rating IS NOT NULL",
+            )
+            .context("Could not read albums for album score recalculation")?;
+        let collected = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get::<_, i64>(4)?.max(0) as u32,
+                    row.get::<_, i64>(5)?.max(0) as u32,
+                ))
+            })
+            .context("Could not query albums for album score recalculation")?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .context("Could not collect albums for album score recalculation")?;
+        collected
+    };
+
+    {
+        let mut update = conn
+            .prepare("UPDATE albums SET album_score = ?1 WHERE id = ?2")
+            .context("Could not prepare album score update")?;
+        for (id, rating, ae_ratio, tmoe_seconds, total_tracks, loved_tracks) in rows {
+            let score = crate::importer::calculate_album_score(
+                rating,
+                ae_ratio,
+                tmoe_seconds,
+                total_tracks,
+                loved_tracks,
+            );
+            update
+                .execute(params![score, id])
+                .context("Could not update recalculated album score")?;
+        }
+    }
+
+    Ok(())
+}
 
 fn phase_seventy_schema_exists(conn: &Connection) -> Result<bool> {
     Ok(crate::singles::name_matches_exist(conn)? && phase_sixty_nine_schema_exists(conn)?)
@@ -2443,6 +2499,38 @@ mod tests {
                 "{table} must be recreated by the schema 45-54 steps"
             );
         }
+        assert_eq!(stored_version(&conn), LATEST_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migration_seventy_two_recalculates_album_scores_with_density_log_formula() {
+        let conn = Connection::open_in_memory().expect("open in-memory database");
+        configure(&conn).expect("configure database");
+        migrate(&conn).expect("initial migration");
+        conn.execute_batch(
+            "INSERT INTO import_runs (id, source_path, started_at, completed_at, status, track_rows, album_count)
+             VALUES (1, 'library.tsv', '2026-11-30', '2026-11-30', 'completed', 10, 1);
+             INSERT INTO albums (
+                 id, import_run_id, album, album_artist_display,
+                 total_tracks, rated_tracks, rating_completeness, total_seconds,
+                 loved_tracks, tmoe_seconds, ae_ratio,
+                 album_rating, calculated_album_rating, effective_album_rating, album_score
+             ) VALUES (
+                 'alb:1', 1, 'Album', 'Artist',
+                 10, 10, 1.0, 2820,
+                 2, 840, 840.0 / 2820.0,
+                 65, 65, 65, 206.649
+             );
+             PRAGMA user_version = 71;",
+        )
+        .expect("seed schema 71 album with legacy score");
+
+        migrate(&conn).expect("upgrade from schema 71 to 72");
+
+        let score: f64 = conn
+            .query_row("SELECT album_score FROM albums WHERE id = 'alb:1'", [], |row| row.get(0))
+            .expect("read recalculated album_score");
+        assert_eq!((score * 1000.0).round() / 1000.0, 13.24);
         assert_eq!(stored_version(&conn), LATEST_SCHEMA_VERSION);
     }
 }

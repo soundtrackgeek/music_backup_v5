@@ -5569,10 +5569,14 @@ impl AlbumAggregate {
         } else {
             0.0
         };
-        let tmoe_minutes = self.tmoe_seconds as f64 / 60.0;
         let album_score = effective_album_rating.map(|rating| {
-            ((rating as f64 * 0.5) + (ae_ratio * 100.0) + (tmoe_minutes * 0.3)) / 10.0
-                + (f64::from(self.loved_tracks) * 100.0)
+            calculate_album_score(
+                rating,
+                ae_ratio,
+                self.tmoe_seconds,
+                self.total_tracks,
+                self.loved_tracks,
+            )
         });
         let inferred_album_artist_display =
             self.album_artist_display.is_none() && !self.has_multiple_display_artists;
@@ -5609,6 +5613,27 @@ impl AlbumAggregate {
                 && self.single_display_artist.is_some(),
         }
     }
+}
+
+pub(crate) fn calculate_album_score(
+    effective_album_rating: i32,
+    ae_ratio: f64,
+    tmoe_seconds: i64,
+    total_tracks: u32,
+    loved_tracks: u32,
+) -> f64 {
+    let tmoe_minutes = tmoe_seconds as f64 / 60.0;
+    let base = ((effective_album_rating as f64 * 0.5)
+        + (ae_ratio * 100.0)
+        + (tmoe_minutes * 0.3))
+        / 10.0;
+    let loved = f64::from(loved_tracks);
+    let loved_ratio = if total_tracks > 0 {
+        loved / f64::from(total_tracks)
+    } else {
+        0.0
+    };
+    base + (loved_ratio * loved.ln_1p() * 30.0)
 }
 
 fn create_backup(
@@ -7273,7 +7298,8 @@ mod tests {
         assert_eq!(album.1, 1);
         assert_eq!(album.2, Some(2009));
         assert_eq!(album.3, Some(90));
-        assert_eq!(album.4, Some(104.5));
+        let expected_score = 4.5 + 1.0_f64.ln_1p() * 30.0;
+        assert!((album.4.expect("updated album score") - expected_score).abs() < 1e-9);
         assert_eq!(album.5, import_run_id);
 
         let run: (String, i64, i64, i64, i64, Option<String>) = conn
@@ -8596,7 +8622,7 @@ mod tests {
             final_album
                 .album_score
                 .map(|score| (score * 1000.0).round() / 1000.0),
-            Some(206.649)
+            Some(13.24)
         );
     }
 
