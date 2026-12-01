@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.227.1] - 2026-12-01
+
+### Fixed
+
+- Fixed the **Charts** toolbar row layout so the 4-tab switcher (`Albums` | `Tracks` | `Artists` | `Score Credits`) never overlaps or gets hidden behind the `Table` | `List` | `Grid` view selector, and wraps cleanly on narrower windows.
+
 ## [0.227.0] - 2026-12-01
 
 ### Added

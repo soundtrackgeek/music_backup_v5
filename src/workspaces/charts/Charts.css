@@ -177,22 +177,33 @@
 }
 
 .chart-builder .search-row {
-  grid-template-columns: minmax(240px, 1fr) 184px auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.chart-builder .search-row .search-input {
+  flex: 1 1 260px;
+  min-width: 220px;
 }
 
 .chart-builder .chart-content-control {
   grid-template-columns: repeat(4, max-content);
   width: max-content;
+  flex: 0 0 auto;
 }
 
-.chart-builder .chart-content-control button {
+.chart-builder .chart-display-control {
+  grid-template-columns: repeat(3, max-content);
+  width: max-content;
+  flex: 0 0 auto;
+}
+
+.chart-builder .chart-content-control button,
+.chart-builder .chart-display-control button {
   padding: 0 11px;
   white-space: nowrap;
-}
-
-.score-credits-builder .search-row,
-.artist-chart-builder .search-row {
-  grid-template-columns: minmax(260px, 1fr) auto;
 }
 
 .chart-options {
