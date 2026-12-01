@@ -57,6 +57,13 @@ export async function getTmdbScoreSyncStatus(): Promise<TmdbScoreSyncStatus> {
   return commands.getTmdbScoreSyncStatus();
 }
 
+export async function startTmdbScoreCredits(
+  limit = 50,
+  retryUnmatched = false,
+): Promise<number> {
+  return commands.startTmdbScoreCredits(limit, retryUnmatched);
+}
+
 export async function syncTmdbScoreCredits(
   limit = 50,
   retryUnmatched = false,

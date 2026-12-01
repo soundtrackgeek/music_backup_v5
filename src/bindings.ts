@@ -323,6 +323,7 @@ export const commands = {
 	deleteTmdbCredentials: () => __TAURI_INVOKE<TmdbCredentialStatus>("delete_tmdb_credentials"),
 	testTmdbConnection: () => __TAURI_INVOKE<TmdbConnectionTestResult>("test_tmdb_connection"),
 	getTmdbScoreSyncStatus: () => __TAURI_INVOKE<TmdbScoreSyncStatus>("get_tmdb_score_sync_status"),
+	startTmdbScoreCredits: (limit: number, retryUnmatched: boolean) => __TAURI_INVOKE<number>("start_tmdb_score_credits", { limit, retryUnmatched }),
 	syncTmdbScoreCredits: (limit: number, retryUnmatched: boolean) => __TAURI_INVOKE<TmdbScoreSyncSummary>("sync_tmdb_score_credits", { limit, retryUnmatched }),
 	getAlbumTmdbCredits: (albumId: string) => __TAURI_INVOKE<AlbumTmdbCreditsResponse>("get_album_tmdb_credits", { albumId }),
 	fetchAlbumTmdbCredits: (albumId: string, forceRefresh: boolean) => __TAURI_INVOKE<AlbumTmdbCreditsResponse>("fetch_album_tmdb_credits", { albumId, forceRefresh }),

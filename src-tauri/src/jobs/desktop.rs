@@ -155,7 +155,7 @@ const HANDLERS: &[Registration] = &[
     registration!(
         "tmdbScoreCredits",
         "TMDB score credits",
-        false,
+        true,
         true,
         true,
         |app, p| encode(crate::tmdb::sync(

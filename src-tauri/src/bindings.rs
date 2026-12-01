@@ -469,6 +469,7 @@ fn builder() -> Builder<Wry> {
         tmdb::delete_tmdb_credentials,
         tmdb::test_tmdb_connection,
         tmdb::get_tmdb_score_sync_status,
+        tmdb::start_tmdb_score_credits,
         tmdb::sync_tmdb_score_credits,
         tmdb::get_album_tmdb_credits,
         tmdb::fetch_album_tmdb_credits,

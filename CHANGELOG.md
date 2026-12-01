@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.224.0] - 2026-12-01
+
+### Changed
+
+- Upgraded **TMDB Score Credits** syncing (**Settings → Providers → Score credits · TMDB** and **Charts → Score Credits**) to start immediately in the background with a live progress bar, percentage, estimated time remaining (ETA), per-score match status updates, auto-refreshing coverage counts, and inline **Pause**, **Continue**, and **Cancel** buttons.
+- Removed the 10,000-album cap on **Sync all pending** so large score libraries (20,000+ albums) can sync in a single resumable run.
+
+### Fixed
+
+- Fixed the **Charts** segmented tab bar (`Albums` | `Tracks` | `Artists` | `Score Credits`) so all four tabs stay cleanly on one row without wrapping `Score Credits` below the bar.
+
 ## [0.223.0] - 2026-12-01
 
 ### Added

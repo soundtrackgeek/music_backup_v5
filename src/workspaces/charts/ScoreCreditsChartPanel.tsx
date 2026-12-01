@@ -15,8 +15,16 @@ import {
   getTmdbPersonChart,
   getTmdbScoreAlbums,
   getTmdbScoreSyncStatus,
-  syncTmdbScoreCredits,
+  startTmdbScoreCredits,
 } from "../../backend/tmdb";
+import {
+  controlActivityJob,
+  jobActions,
+  listActivityJobs,
+  listenToActivityJobs,
+  type ActivityJob,
+  type JobAction,
+} from "../../backend/activity";
 import { isTauriRuntime } from "../../backend/tauriClient";
 import { formatNumber } from "../../app/display";
 import type {
@@ -94,6 +102,7 @@ export function ScoreCreditsChartPanel({
   const [sortDirection, setSortDirection] = useState<"desc" | "asc">("desc");
 
   const [syncStatus, setSyncStatus] = useState<TmdbScoreSyncStatus | null>(null);
+  const [activityJobs, setActivityJobs] = useState<ActivityJob[]>([]);
   const [peopleRows, setPeopleRows] = useState<TmdbPersonChartRow[]>([]);
   const [peopleTotal, setPeopleTotal] = useState(0);
   const [albumRows, setAlbumRows] = useState<TmdbScoreAlbumRow[]>([]);
@@ -282,13 +291,79 @@ export function ScoreCreditsChartPanel({
     reloadTick,
   ]);
 
+  useEffect(() => {
+    if (!desktop) return;
+    let disposed = false;
+    let release: (() => void) | undefined;
+    let previousState = "";
+    let lastRefresh = Date.now();
+    let revision = 0;
+
+    void listenToActivityJobs((next) => {
+      if (disposed) return;
+      revision += 1;
+      setActivityJobs(next);
+      const job = next.find((item) => item.kind === "tmdbScoreCredits");
+      const state = job?.state ?? "";
+      const changed = state !== previousState;
+      previousState = state;
+      if (
+        job &&
+        (changed ||
+          (job.state === "running" && Date.now() - lastRefresh > 5000))
+      ) {
+        lastRefresh = Date.now();
+        setReloadTick((t) => t + 1);
+      }
+    })
+      .then(async (stop) => {
+        if (disposed) {
+          stop();
+          return;
+        }
+        release = stop;
+        const seen = revision;
+        const initial = await listActivityJobs();
+        if (!disposed && revision === seen) setActivityJobs(initial);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      disposed = true;
+      release?.();
+    };
+  }, [desktop]);
+
+  const activeSyncJob =
+    activityJobs.find(
+      (job) =>
+        job.kind === "tmdbScoreCredits" &&
+        ["queued", "running", "pausing", "paused", "cancelling"].includes(
+          job.state,
+        ),
+    ) ?? null;
+  const activeSyncActions = activeSyncJob ? jobActions(activeSyncJob) : [];
+
   async function handleSync(limit: number) {
     setSyncing(true);
     setError(null);
     setSyncMessage(null);
     try {
-      const out = await syncTmdbScoreCredits(limit, false);
-      setSyncMessage(out.message);
+      await startTmdbScoreCredits(limit, false);
+      setActivityJobs(await listActivityJobs());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function handleSyncControl(action: JobAction) {
+    if (!activeSyncJob) return;
+    setSyncing(true);
+    setError(null);
+    try {
+      setActivityJobs(await controlActivityJob(activeSyncJob.id, action));
       setReloadTick((t) => t + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -493,7 +568,40 @@ export function ScoreCreditsChartPanel({
               {formatNumber(syncStatus.pendingAlbums)} pending
             </span>
             <div className="score-credits-sync-actions">
-              {syncStatus.pendingAlbums > 0 ? (
+              {activeSyncJob ? (
+                <>
+                  {activeSyncActions.includes("pause") ? (
+                    <button
+                      type="button"
+                      className="secondary-button compact"
+                      disabled={syncing}
+                      onClick={() => void handleSyncControl("pause")}
+                    >
+                      Pause
+                    </button>
+                  ) : null}
+                  {activeSyncActions.includes("resume") ? (
+                    <button
+                      type="button"
+                      className="primary-button compact"
+                      disabled={syncing}
+                      onClick={() => void handleSyncControl("resume")}
+                    >
+                      Continue
+                    </button>
+                  ) : null}
+                  {activeSyncActions.includes("cancel") ? (
+                    <button
+                      type="button"
+                      className="secondary-button compact"
+                      disabled={syncing}
+                      onClick={() => void handleSyncControl("cancel")}
+                    >
+                      Cancel
+                    </button>
+                  ) : null}
+                </>
+              ) : syncStatus.pendingAlbums > 0 ? (
                 <>
                   <button
                     type="button"
@@ -502,7 +610,7 @@ export function ScoreCreditsChartPanel({
                     onClick={() => void handleSync(50)}
                   >
                     <RefreshCw size={14} />
-                    <span>{syncing ? "Syncing..." : "Sync 50 scores"}</span>
+                    <span>Sync 50 scores</span>
                   </button>
                   <button
                     type="button"
@@ -512,14 +620,39 @@ export function ScoreCreditsChartPanel({
                   >
                     <Clapperboard size={14} />
                     <span>
-                      {syncing
-                        ? "Syncing..."
-                        : `Sync all (${formatNumber(syncStatus.pendingAlbums)})`}
+                      {`Sync all (${formatNumber(syncStatus.pendingAlbums)})`}
                     </span>
                   </button>
                 </>
               ) : null}
             </div>
+          </div>
+        ) : null}
+
+        {activeSyncJob ? (
+          <div className="track-singles-current" aria-label="TMDB score sync progress">
+            <span>
+              <strong>
+                {formatNumber(activeSyncJob.completed)} /{" "}
+                {formatNumber(activeSyncJob.total)}
+              </strong>{" "}
+              scores checked
+              {activeSyncJob.etaSeconds && activeSyncJob.etaSeconds > 0
+                ? activeSyncJob.etaSeconds < 60
+                  ? " · under a minute left"
+                  : activeSyncJob.etaSeconds < 3600
+                    ? ` · about ${Math.round(activeSyncJob.etaSeconds / 60)} min left`
+                    : ` · about ${Math.floor(activeSyncJob.etaSeconds / 3600)} h ${Math.round((activeSyncJob.etaSeconds % 3600) / 60)} min left`
+                : ""}
+            </span>
+            {activeSyncJob.total > 0 ? (
+              <progress
+                aria-label="TMDB score sync progress"
+                max={activeSyncJob.total}
+                value={activeSyncJob.completed}
+              />
+            ) : null}
+            {activeSyncJob.message ? <p>{activeSyncJob.message}</p> : null}
           </div>
         ) : null}
 

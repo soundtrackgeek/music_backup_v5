@@ -2593,7 +2593,7 @@ pub fn sync(app: &AppHandle, limit: u32, retry_unmatched: bool) -> Result<TmdbSc
     })?;
 
     let in_list = eligible_genre_sql_in_list();
-    let max_items = if limit == 0 { 10_000 } else { limit.min(10_000) } as i64;
+    let max_items = if limit == 0 { 1_000_000 } else { limit.min(1_000_000) } as i64;
 
     let albums: Vec<EligibleAlbumRow> = {
         let (conn, _) = db::open_read(app)?;
@@ -2629,10 +2629,20 @@ pub fn sync(app: &AppHandle, limit: u32, retry_unmatched: bool) -> Result<TmdbSc
 
     let mut summary = TmdbScoreSyncSummary::default();
     let total = albums.len() as i64;
+    let started = std::time::Instant::now();
+
+    if total > 0 {
+        crate::jobs::progress_with_eta(
+            0,
+            total,
+            &format!("Starting TMDB sync for {} scores…", total),
+            None,
+        );
+    }
 
     for album in &albums {
         crate::jobs::checkpoint()?;
-        match match_album_against_tmdb(&creds, album) {
+        let step_outcome = match match_album_against_tmdb(&creds, album) {
             Ok(Some((media, composer_matched, confidence, note))) => {
                 let (conn, _) = db::open(app)?;
                 if save_match(
@@ -2647,8 +2657,13 @@ pub fn sync(app: &AppHandle, limit: u32, retry_unmatched: bool) -> Result<TmdbSc
                 .is_ok()
                 {
                     summary.matched += 1;
+                    match media.release_year {
+                        Some(y) => format!("Matched \"{}\" ({})", media.tmdb_title, y),
+                        None => format!("Matched \"{}\"", media.tmdb_title),
+                    }
                 } else {
                     summary.failed += 1;
+                    format!("Failed saving \"{}\"", album.album)
                 }
             }
             Ok(None) => {
@@ -2661,16 +2676,29 @@ pub fn sync(app: &AppHandle, limit: u32, retry_unmatched: bool) -> Result<TmdbSc
                     false,
                 );
                 summary.unmatched += 1;
+                format!("No match for \"{}\"", album.album)
             }
             Err(_) => {
                 summary.failed += 1;
+                format!("Error looking up \"{}\"", album.album)
             }
-        }
+        };
         summary.checked += 1;
-        crate::jobs::progress(
+        let remaining = (total - i64::from(summary.checked)).max(0) as f64;
+        let eta_seconds = if summary.checked >= 3 && remaining > 0.0 {
+            let secs_per_album = started.elapsed().as_secs_f64() / f64::from(summary.checked);
+            Some((secs_per_album * remaining).round() as i64)
+        } else {
+            None
+        };
+        crate::jobs::progress_with_eta(
             i64::from(summary.checked),
             total,
-            &format!("Matching TMDB scores ({}/{})", summary.checked, total),
+            &format!(
+                "{} · {} matched, {} unmatched",
+                step_outcome, summary.matched, summary.unmatched
+            ),
+            eta_seconds,
         );
     }
 
@@ -2746,6 +2774,42 @@ pub async fn get_tmdb_score_sync_status(app: AppHandle) -> Result<TmdbScoreSyncS
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+#[specta::specta]
+pub async fn start_tmdb_score_credits(
+    app: AppHandle,
+    limit: u32,
+    retry_unmatched: bool,
+) -> Result<i64, String> {
+    tokio::task::spawn_blocking(move || {
+        let running = crate::jobs::list_for_app(&app)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|job| {
+                job.kind == "tmdbScoreCredits"
+                    && matches!(
+                        job.state.as_str(),
+                        "queued" | "running" | "pausing" | "paused" | "cancelling"
+                    )
+            });
+        if running.is_some() {
+            return Err(
+                "TMDB score sync is already in progress. Pause, continue, or cancel it first."
+                    .to_string(),
+            );
+        }
+        crate::jobs::submit(
+            &app,
+            "tmdbScoreCredits",
+            serde_json::json!({ "limit": limit, "retryUnmatched": retry_unmatched }),
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("TMDB score sync task failed: {error}"))?
 }
 
 #[cfg(not(test))]

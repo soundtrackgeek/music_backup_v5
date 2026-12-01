@@ -176,8 +176,23 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.chart-builder .search-row {
+  grid-template-columns: minmax(240px, 1fr) 184px auto;
+}
+
 .chart-builder .chart-content-control {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, max-content);
+  width: max-content;
+}
+
+.chart-builder .chart-content-control button {
+  padding: 0 11px;
+  white-space: nowrap;
+}
+
+.score-credits-builder .search-row,
+.artist-chart-builder .search-row {
+  grid-template-columns: minmax(260px, 1fr) auto;
 }
 
 .chart-options {
