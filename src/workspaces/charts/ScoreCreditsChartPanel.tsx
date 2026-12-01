@@ -25,6 +25,10 @@ import {
   type ActivityJob,
   type JobAction,
 } from "../../backend/activity";
+import {
+  CompletenessRangeCriterion,
+  GenreListCriterion,
+} from "../../components/catalog/SearchCriteria";
 import { isTauriRuntime } from "../../backend/tauriClient";
 import { formatNumber } from "../../app/display";
 import type {
@@ -46,6 +50,21 @@ type Props = {
   onClearSeed?: () => void;
   onOpenAlbum: (albumId: string) => void;
 };
+
+const SCORE_GENRE_OPTIONS = [
+  "Action",
+  "Animation",
+  "Anime",
+  "Comedy",
+  "Documentary",
+  "Drama",
+  "Fantasy",
+  "Horror",
+  "Sci-Fi",
+  "Thriller",
+  "TV",
+  "Western",
+];
 
 const ROLE_OPTIONS = [
   { value: "all", label: "All roles" },
@@ -94,8 +113,12 @@ export function ScoreCreditsChartPanel({
   const [basedOnBookOnly, setBasedOnBookOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [composer, setComposer] = useState("");
+  const [genres, setGenres] = useState<string[]>([]);
+  const [excludedGenres, setExcludedGenres] = useState<string[]>([]);
   const [yearFrom, setYearFrom] = useState("");
   const [yearTo, setYearTo] = useState("");
+  const [completenessMin, setCompletenessMin] = useState(0);
+  const [completenessMax, setCompletenessMax] = useState(100);
   const [minAlbums, setMinAlbums] = useState("1");
   const [personSortBy, setPersonSortBy] = useState("albumCount");
   const [albumSortBy, setAlbumSortBy] = useState("albumScore");
@@ -168,8 +191,12 @@ export function ScoreCreditsChartPanel({
           search: search.trim() || null,
           composer: composer.trim() || null,
           genre: null,
+          genres: genres.length > 0 ? genres : null,
+          excludedGenres: excludedGenres.length > 0 ? excludedGenres : null,
           yearFrom: Number.isFinite(parsedYearFrom) ? parsedYearFrom : null,
           yearTo: Number.isFinite(parsedYearTo) ? parsedYearTo : null,
+          completenessMin: completenessMin > 0 ? completenessMin : null,
+          completenessMax: completenessMax < 100 ? completenessMax : null,
           minAlbums: Number.isFinite(parsedMinAlbums) ? parsedMinAlbums : 1,
           sortBy: personSortBy,
           sortDirection,
@@ -199,8 +226,12 @@ export function ScoreCreditsChartPanel({
           search: search.trim() || null,
           composer: composer.trim() || null,
           genre: null,
+          genres: genres.length > 0 ? genres : null,
+          excludedGenres: excludedGenres.length > 0 ? excludedGenres : null,
           yearFrom: Number.isFinite(parsedYearFrom) ? parsedYearFrom : null,
           yearTo: Number.isFinite(parsedYearTo) ? parsedYearTo : null,
+          completenessMin: completenessMin > 0 ? completenessMin : null,
+          completenessMax: completenessMax < 100 ? completenessMax : null,
           sortBy: albumSortBy,
           sortDirection,
           limit: 250,
@@ -234,8 +265,12 @@ export function ScoreCreditsChartPanel({
     basedOnBookOnly,
     search,
     composer,
+    genres,
+    excludedGenres,
     parsedYearFrom,
     parsedYearTo,
+    completenessMin,
+    completenessMax,
     parsedMinAlbums,
     personSortBy,
     albumSortBy,
@@ -261,8 +296,12 @@ export function ScoreCreditsChartPanel({
       search: null,
       composer: composer.trim() || null,
       genre: null,
+      genres: genres.length > 0 ? genres : null,
+      excludedGenres: excludedGenres.length > 0 ? excludedGenres : null,
       yearFrom: Number.isFinite(parsedYearFrom) ? parsedYearFrom : null,
       yearTo: Number.isFinite(parsedYearTo) ? parsedYearTo : null,
+      completenessMin: completenessMin > 0 ? completenessMin : null,
+      completenessMax: completenessMax < 100 ? completenessMax : null,
       sortBy: "albumScore",
       sortDirection: "desc",
       limit: 200,
@@ -286,8 +325,12 @@ export function ScoreCreditsChartPanel({
     mediaType,
     basedOnBookOnly,
     composer,
+    genres,
+    excludedGenres,
     parsedYearFrom,
     parsedYearTo,
+    completenessMin,
+    completenessMax,
     reloadTick,
   ]);
 
@@ -445,6 +488,32 @@ export function ScoreCreditsChartPanel({
           </div>
         </div>
 
+        <div className="score-credits-genre-row">
+          <GenreListCriterion
+            label="Genres"
+            values={genres}
+            onChange={setGenres}
+            genreOptions={SCORE_GENRE_OPTIONS}
+            placeholder="Action, Sci-Fi, TV"
+          />
+          <GenreListCriterion
+            label="Exclude genres"
+            values={excludedGenres}
+            onChange={setExcludedGenres}
+            genreOptions={SCORE_GENRE_OPTIONS}
+            placeholder="Horror, Documentary"
+          />
+          <CompletenessRangeCriterion
+            minValue={completenessMin}
+            maxValue={completenessMax}
+            className="chart-slider"
+            onChange={(range) => {
+              setCompletenessMin(range.min);
+              setCompletenessMax(range.max);
+            }}
+          />
+        </div>
+
         <div className="score-credits-filters">
           <label className="criterion">
             <span>Media</span>
@@ -552,6 +621,37 @@ export function ScoreCreditsChartPanel({
             <BookOpen size={15} />
             <span>Based on a book</span>
           </button>
+
+          {genres.length > 0 ||
+          excludedGenres.length > 0 ||
+          yearFrom !== "" ||
+          yearTo !== "" ||
+          composer !== "" ||
+          mediaType !== "all" ||
+          basedOnBookOnly ||
+          completenessMin > 0 ||
+          completenessMax < 100 ||
+          minAlbums !== "1" ? (
+            <button
+              type="button"
+              className="ghost-button compact score-sort-dir-btn"
+              onClick={() => {
+                setGenres([]);
+                setExcludedGenres([]);
+                setYearFrom("");
+                setYearTo("");
+                setComposer("");
+                setMediaType("all");
+                setBasedOnBookOnly(false);
+                setCompletenessMin(0);
+                setCompletenessMax(100);
+                setMinAlbums("1");
+              }}
+            >
+              <X size={14} />
+              <span>Reset filters</span>
+            </button>
+          ) : null}
         </div>
 
         {syncStatus ? (

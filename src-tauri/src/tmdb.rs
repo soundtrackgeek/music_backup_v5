@@ -237,8 +237,12 @@ pub struct TmdbPersonChartRequest {
     pub search: Option<String>,
     pub composer: Option<String>,
     pub genre: Option<String>,
+    pub genres: Option<Vec<String>>,
+    pub excluded_genres: Option<Vec<String>>,
     pub year_from: Option<i32>,
     pub year_to: Option<i32>,
+    pub completeness_min: Option<f64>,
+    pub completeness_max: Option<f64>,
     pub min_albums: Option<i32>,
     pub sort_by: Option<String>,
     pub sort_direction: Option<String>,
@@ -283,8 +287,12 @@ pub struct TmdbScoreAlbumsRequest {
     pub search: Option<String>,
     pub composer: Option<String>,
     pub genre: Option<String>,
+    pub genres: Option<Vec<String>>,
+    pub excluded_genres: Option<Vec<String>>,
     pub year_from: Option<i32>,
     pub year_to: Option<i32>,
+    pub completeness_min: Option<f64>,
+    pub completeness_max: Option<f64>,
     pub sort_by: Option<String>,
     pub sort_direction: Option<String>,
     pub limit: Option<i32>,
@@ -1916,6 +1924,88 @@ fn push_role_filter_clause(role_group: Option<&str>, clauses: &mut Vec<String>) 
     }
 }
 
+fn push_album_filter_clauses(
+    genre: Option<&str>,
+    genres: Option<&[String]>,
+    excluded_genres: Option<&[String]>,
+    year_from: Option<i32>,
+    year_to: Option<i32>,
+    completeness_min: Option<f64>,
+    completeness_max: Option<f64>,
+    clauses: &mut Vec<String>,
+    bound: &mut Vec<Value>,
+) {
+    let mut include_genres: Vec<String> = genres
+        .unwrap_or(&[])
+        .iter()
+        .map(|g| g.trim().to_lowercase())
+        .filter(|g| !g.is_empty())
+        .collect();
+    if let Some(single) = genre.map(str::trim).filter(|s| !s.is_empty()) {
+        let lower = single.to_lowercase();
+        if !include_genres.contains(&lower) {
+            include_genres.push(lower);
+        }
+    }
+    if !include_genres.is_empty() {
+        let mut placeholders = Vec::with_capacity(include_genres.len());
+        for g in include_genres {
+            bound.push(Value::Text(g));
+            placeholders.push(format!("?{}", bound.len()));
+        }
+        clauses.push(format!(
+            "lower(COALESCE(a.genre_normalized, '')) IN ({})",
+            placeholders.join(", ")
+        ));
+    }
+
+    let exclude_list: Vec<String> = excluded_genres
+        .unwrap_or(&[])
+        .iter()
+        .map(|g| g.trim().to_lowercase())
+        .filter(|g| !g.is_empty())
+        .collect();
+    if !exclude_list.is_empty() {
+        let mut placeholders = Vec::with_capacity(exclude_list.len());
+        for g in exclude_list {
+            bound.push(Value::Text(g));
+            placeholders.push(format!("?{}", bound.len()));
+        }
+        clauses.push(format!(
+            "lower(COALESCE(a.genre_normalized, '')) NOT IN ({})",
+            placeholders.join(", ")
+        ));
+    }
+
+    if let Some(yf) = year_from {
+        bound.push(Value::Integer(i64::from(yf)));
+        clauses.push(format!(
+            "COALESCE(m.release_year, a.release_year, a.year) >= ?{}",
+            bound.len()
+        ));
+    }
+
+    if let Some(yt) = year_to {
+        bound.push(Value::Integer(i64::from(yt)));
+        clauses.push(format!(
+            "COALESCE(m.release_year, a.release_year, a.year) <= ?{}",
+            bound.len()
+        ));
+    }
+
+    if let Some(min_pct) = completeness_min.filter(|v| v.is_finite() && *v > 0.0) {
+        let ratio = (min_pct.clamp(0.0, 100.0) / 100.0) - 1e-9;
+        bound.push(Value::Real(ratio));
+        clauses.push(format!("a.rating_completeness >= ?{}", bound.len()));
+    }
+
+    if let Some(max_pct) = completeness_max.filter(|v| v.is_finite() && *v < 100.0) {
+        let ratio = (max_pct.clamp(0.0, 100.0) / 100.0) + 1e-9;
+        bound.push(Value::Real(ratio));
+        clauses.push(format!("a.rating_completeness <= ?{}", bound.len()));
+    }
+}
+
 pub(crate) fn query_person_chart(
     conn: &Connection,
     request: &TmdbPersonChartRequest,
@@ -1952,29 +2042,17 @@ pub(crate) fn query_person_chart(
         ));
     }
 
-    if let Some(genre) = request.genre.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        bound.push(Value::Text(genre.to_lowercase()));
-        clauses.push(format!(
-            "lower(COALESCE(a.genre_normalized, '')) = ?{}",
-            bound.len()
-        ));
-    }
-
-    if let Some(year_from) = request.year_from {
-        bound.push(Value::Integer(i64::from(year_from)));
-        clauses.push(format!(
-            "COALESCE(m.release_year, a.release_year, a.year) >= ?{}",
-            bound.len()
-        ));
-    }
-
-    if let Some(year_to) = request.year_to {
-        bound.push(Value::Integer(i64::from(year_to)));
-        clauses.push(format!(
-            "COALESCE(m.release_year, a.release_year, a.year) <= ?{}",
-            bound.len()
-        ));
-    }
+    push_album_filter_clauses(
+        request.genre.as_deref(),
+        request.genres.as_deref(),
+        request.excluded_genres.as_deref(),
+        request.year_from,
+        request.year_to,
+        request.completeness_min,
+        request.completeness_max,
+        &mut clauses,
+        &mut bound,
+    );
 
     let where_sql = clauses.join(" AND ");
     let min_albums = request.min_albums.unwrap_or(1).max(1) as i64;
@@ -2266,29 +2344,17 @@ pub(crate) fn query_score_albums(
         ));
     }
 
-    if let Some(genre) = request.genre.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        bound.push(Value::Text(genre.to_lowercase()));
-        clauses.push(format!(
-            "lower(COALESCE(a.genre_normalized, '')) = ?{}",
-            bound.len()
-        ));
-    }
-
-    if let Some(year_from) = request.year_from {
-        bound.push(Value::Integer(i64::from(year_from)));
-        clauses.push(format!(
-            "COALESCE(m.release_year, a.release_year, a.year) >= ?{}",
-            bound.len()
-        ));
-    }
-
-    if let Some(year_to) = request.year_to {
-        bound.push(Value::Integer(i64::from(year_to)));
-        clauses.push(format!(
-            "COALESCE(m.release_year, a.release_year, a.year) <= ?{}",
-            bound.len()
-        ));
-    }
+    push_album_filter_clauses(
+        request.genre.as_deref(),
+        request.genres.as_deref(),
+        request.excluded_genres.as_deref(),
+        request.year_from,
+        request.year_to,
+        request.completeness_min,
+        request.completeness_max,
+        &mut clauses,
+        &mut bound,
+    );
 
     if let Some(search) = request.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         bound.push(Value::Text(format!("%{}%", search.to_lowercase())));
@@ -3146,8 +3212,12 @@ mod tests {
                 search: Some("Stallone".to_owned()),
                 composer: None,
                 genre: None,
+                genres: None,
+                excluded_genres: None,
                 year_from: None,
                 year_to: None,
+                completeness_min: None,
+                completeness_max: None,
                 min_albums: None,
                 sort_by: None,
                 sort_direction: None,
@@ -3160,6 +3230,32 @@ mod tests {
         assert_eq!(chart.rows[0].album_count, 2);
         assert_eq!(chart.rows[0].based_on_book_count, 1);
 
+        // Verify genres + excluded_genres + completeness filters
+        let action_only = query_person_chart(
+            &conn,
+            &TmdbPersonChartRequest {
+                role_group: Some("actor".to_owned()),
+                media_type: None,
+                based_on_book_only: None,
+                search: Some("Stallone".to_owned()),
+                composer: None,
+                genre: None,
+                genres: Some(vec!["Action".to_owned(), "Drama".to_owned()]),
+                excluded_genres: Some(vec!["Drama".to_owned()]),
+                year_from: Some(1980),
+                year_to: Some(1990),
+                completeness_min: Some(100.0),
+                completeness_max: Some(100.0),
+                min_albums: None,
+                sort_by: None,
+                sort_direction: None,
+                limit: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(action_only.rows.len(), 1);
+        assert_eq!(action_only.rows[0].album_count, 1);
+
         let book_scores = query_score_albums(
             &conn,
             &TmdbScoreAlbumsRequest {
@@ -3171,8 +3267,12 @@ mod tests {
                 search: None,
                 composer: None,
                 genre: None,
+                genres: None,
+                excluded_genres: None,
                 year_from: None,
                 year_to: None,
+                completeness_min: None,
+                completeness_max: None,
                 sort_by: None,
                 sort_direction: None,
                 limit: None,

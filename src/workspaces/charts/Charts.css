@@ -599,6 +599,20 @@
   color: #ffffff;
 }
 
+.score-credits-genre-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(180px, 1fr));
+  gap: 10px;
+  align-items: end;
+  margin-top: 12px;
+}
+
+@media (max-width: 900px) {
+  .score-credits-genre-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .score-credits-filters {
   display: flex;
   flex-wrap: wrap;

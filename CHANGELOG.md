@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.226.0] - 2026-12-01
+
+### Added
+
+- Added **Genres**, **Exclude genres**, **Completeness** range slider, and **Reset filters** controls (alongside **Year from** / **Year to**) to **Charts → Score Credits**, applying consistently across People Charts, Matched Scores, and person drilldown lists.
+
 ## [0.225.0] - 2026-12-01
 
 ### Changed
