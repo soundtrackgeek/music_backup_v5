@@ -14,7 +14,7 @@
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
-pub(super) const LATEST_SCHEMA_VERSION: i32 = 72;
+pub(super) const LATEST_SCHEMA_VERSION: i32 = 73;
 
 type StepFn = fn(&Connection) -> Result<()>;
 type VerifyFn = fn(&Connection) -> Result<bool>;
@@ -221,6 +221,12 @@ const MIGRATIONS: &[Migration] = &[
         up: recalculate_album_scores_density_log,
         verify: Some(phase_seventy_schema_exists),
     },
+    Migration {
+        version: 73,
+        description: "TMDB movie and TV score credits cache",
+        up: crate::tmdb::install_schema,
+        verify: Some(phase_seventy_three_schema_exists),
+    },
 ];
 
 fn recalculate_album_scores_density_log(conn: &Connection) -> Result<()> {
@@ -271,6 +277,10 @@ fn recalculate_album_scores_density_log(conn: &Connection) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn phase_seventy_three_schema_exists(conn: &Connection) -> Result<bool> {
+    Ok(crate::tmdb::schema_exists(conn)? && phase_seventy_schema_exists(conn)?)
 }
 
 fn phase_seventy_schema_exists(conn: &Connection) -> Result<bool> {

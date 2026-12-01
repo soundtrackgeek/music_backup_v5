@@ -318,6 +318,19 @@ export const commands = {
 	refreshSmartPlaylist: (id: number) => __TAURI_INVOKE<SmartPlaylistRefreshResult_Serialize>("refresh_smart_playlist", { id }),
 	discoverOutsideLibrary: (input: AiExternalDiscoveryRequest) => __TAURI_INVOKE<ExternalDiscoveryResponse>("discover_outside_library", { input }),
 	exportPlaylist: (input: ExportPlaylistRequest_Deserialize) => __TAURI_INVOKE<ExportResult>("export_playlist", { input }),
+	getTmdbCredentialStatus: () => __TAURI_INVOKE<TmdbCredentialStatus>("get_tmdb_credential_status"),
+	saveTmdbCredentials: (input: SaveTmdbCredentialsRequest) => __TAURI_INVOKE<TmdbCredentialStatus>("save_tmdb_credentials", { input }),
+	deleteTmdbCredentials: () => __TAURI_INVOKE<TmdbCredentialStatus>("delete_tmdb_credentials"),
+	testTmdbConnection: () => __TAURI_INVOKE<TmdbConnectionTestResult>("test_tmdb_connection"),
+	getTmdbScoreSyncStatus: () => __TAURI_INVOKE<TmdbScoreSyncStatus>("get_tmdb_score_sync_status"),
+	syncTmdbScoreCredits: (limit: number, retryUnmatched: boolean) => __TAURI_INVOKE<TmdbScoreSyncSummary>("sync_tmdb_score_credits", { limit, retryUnmatched }),
+	getAlbumTmdbCredits: (albumId: string) => __TAURI_INVOKE<AlbumTmdbCreditsResponse>("get_album_tmdb_credits", { albumId }),
+	fetchAlbumTmdbCredits: (albumId: string, forceRefresh: boolean) => __TAURI_INVOKE<AlbumTmdbCreditsResponse>("fetch_album_tmdb_credits", { albumId, forceRefresh }),
+	searchTmdbTitles: (query: string, mediaType: string | null, year: number | null) => __TAURI_INVOKE<TmdbSearchCandidate[]>("search_tmdb_titles", { query, mediaType, year }),
+	setAlbumTmdbMatch: (albumId: string, mediaType: string, tmdbId: number) => __TAURI_INVOKE<AlbumTmdbCreditsResponse>("set_album_tmdb_match", { albumId, mediaType, tmdbId }),
+	clearAlbumTmdbMatch: (albumId: string, ignore: boolean) => __TAURI_INVOKE<AlbumTmdbCreditsResponse>("clear_album_tmdb_match", { albumId, ignore }),
+	getTmdbPersonChart: (request: TmdbPersonChartRequest) => __TAURI_INVOKE<TmdbPersonChartResponse>("get_tmdb_person_chart", { request }),
+	getTmdbScoreAlbums: (request: TmdbScoreAlbumsRequest) => __TAURI_INVOKE<TmdbScoreAlbumsResponse>("get_tmdb_score_albums", { request }),
 };
 
 /** Events */
@@ -728,6 +741,21 @@ export type AlbumSidesResponse = {
 export type AlbumTimelines = {
 	tracks: TimelineTrack[],
 	ready: number,
+};
+
+export type AlbumTmdbCreditsResponse = {
+	albumId: string,
+	eligibleScore: boolean,
+	albumTitle: string | null,
+	albumArtist: string | null,
+	albumYear: number | null,
+	canonicalGenre: string | null,
+	matchInfo: TmdbAlbumMatch | null,
+	directors: TmdbCreditPerson[],
+	creators: TmdbCreditPerson[],
+	writers: TmdbCreditPerson[],
+	actors: TmdbCreditPerson[],
+	composers: TmdbCreditPerson[],
 };
 
 export type AnalysisBackup = {
@@ -4629,6 +4657,11 @@ export type SaveSmartPlaylistRequest_Serialize = {
 	settings: SmartPlaylistSettings_Serialize,
 };
 
+export type SaveTmdbCredentialsRequest = {
+	readAccessToken: string | null,
+	apiKey: string | null,
+};
+
 export type SaveUsenetProfileRequest = {
 	profile: UsenetProfile,
 	prowlarrApiKey: string | null,
@@ -5108,6 +5141,161 @@ export type TimelineTrack = {
 	 *  `notAnalyzed` or `notMp3`.
 	 */
 	state: string,
+};
+
+export type TmdbAlbumMatch = {
+	albumId: string,
+	status: string,
+	mediaType: string | null,
+	tmdbId: number | null,
+	tmdbTitle: string | null,
+	originalTitle: string | null,
+	releaseYear: number | null,
+	posterPath: string | null,
+	overview: string | null,
+	basedOnBook: boolean,
+	composerMatched: boolean,
+	matchConfidence: string | null,
+	matchNote: string | null,
+	manualOverride: boolean,
+	matchedAt: string,
+};
+
+export type TmdbConnectionTestResult = {
+	ok: boolean,
+	message: string,
+};
+
+export type TmdbCredentialStatus = {
+	configured: boolean,
+	readAccessTokenConfigured: boolean,
+	apiKeyConfigured: boolean,
+	source: string,
+};
+
+export type TmdbCreditPerson = {
+	tmdbPersonId: number,
+	personName: string,
+	profilePath: string | null,
+	roleGroup: string,
+	job: string,
+	characterName: string | null,
+	billingOrder: number,
+	episodeCount: number | null,
+};
+
+export type TmdbPersonChartRequest = {
+	roleGroup: string | null,
+	mediaType: string | null,
+	basedOnBookOnly: boolean | null,
+	search: string | null,
+	composer: string | null,
+	genre: string | null,
+	yearFrom: number | null,
+	yearTo: number | null,
+	minAlbums: number | null,
+	sortBy: string | null,
+	sortDirection: string | null,
+	limit: number | null,
+};
+
+export type TmdbPersonChartResponse = {
+	rows: TmdbPersonChartRow[],
+	totalCount: number,
+};
+
+export type TmdbPersonChartRow = {
+	tmdbPersonId: number,
+	personName: string,
+	profilePath: string | null,
+	roles: string[],
+	albumCount: number,
+	movieCount: number,
+	tvCount: number,
+	basedOnBookCount: number,
+	averageAlbumScore: number | null,
+	averageRating: number | null,
+	lovedTracks: number,
+	fiveStarTracks: number,
+	totalTracks: number,
+	topComposers: string[],
+	sampleTitles: string[],
+};
+
+export type TmdbScoreAlbumRow = {
+	albumId: string,
+	album: string,
+	albumArtistDisplay: string | null,
+	canonicalGenre: string | null,
+	year: number | null,
+	albumScore: number | null,
+	effectiveAlbumRating: number | null,
+	ratingCompleteness: number | null,
+	totalTracks: number,
+	lovedTracks: number,
+	mediaType: string,
+	tmdbId: number,
+	tmdbTitle: string,
+	releaseYear: number | null,
+	posterPath: string | null,
+	basedOnBook: boolean,
+	composerMatched: boolean,
+	matchedPersonRoles: string[],
+	directors: string[],
+	creators: string[],
+	novelAuthors: string[],
+};
+
+export type TmdbScoreAlbumsRequest = {
+	tmdbPersonId: number | null,
+	personName: string | null,
+	roleGroup: string | null,
+	mediaType: string | null,
+	basedOnBookOnly: boolean | null,
+	search: string | null,
+	composer: string | null,
+	genre: string | null,
+	yearFrom: number | null,
+	yearTo: number | null,
+	sortBy: string | null,
+	sortDirection: string | null,
+	limit: number | null,
+};
+
+export type TmdbScoreAlbumsResponse = {
+	rows: TmdbScoreAlbumRow[],
+	totalCount: number,
+};
+
+export type TmdbScoreSyncStatus = {
+	eligibleAlbums: number,
+	matchedAlbums: number,
+	unmatchedAlbums: number,
+	ignoredAlbums: number,
+	pendingAlbums: number,
+	movieMatches: number,
+	tvMatches: number,
+	basedOnBookMatches: number,
+	totalPeople: number,
+};
+
+export type TmdbScoreSyncSummary = {
+	checked: number,
+	matched: number,
+	unmatched: number,
+	failed: number,
+	remaining: number,
+	message: string,
+};
+
+export type TmdbSearchCandidate = {
+	mediaType: string,
+	tmdbId: number,
+	title: string,
+	originalTitle: string | null,
+	releaseYear: number | null,
+	posterPath: string | null,
+	overview: string | null,
 };
 
 export type TrackDebutTimelineResponse = {

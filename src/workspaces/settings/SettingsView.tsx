@@ -5,6 +5,7 @@ import { DiscogsSettingsPanel } from "../../components/DiscogsSettingsPanel";
 import { LastFmSettingsPanel } from "../../components/LastFmSettingsPanel";
 import { TrackSinglesSettingsPanel } from "../../components/TrackSinglesSettingsPanel";
 import { FanartSettingsPanel } from "../../components/FanartSettingsPanel";
+import { TmdbSettingsPanel } from "../../components/TmdbSettingsPanel";
 import { DeemixSettingsPanel } from "../../components/DeemixSettingsPanel";
 import { SoulseekSettingsPanel } from "../../components/SoulseekSettingsPanel";
 import { UsenetSettingsPanel } from "../../components/UsenetSettingsPanel";
@@ -46,6 +47,7 @@ export function SettingsView({ model }: { model: AppModel }) {
           <LastFmSettingsPanel />
           <TrackSinglesSettingsPanel />
           <FanartSettingsPanel />
+          <TmdbSettingsPanel />
           <DeemixSettingsPanel
             downloadPath={settings.deemixDownloadPath}
             quality={settings.deemixDownloadQuality}

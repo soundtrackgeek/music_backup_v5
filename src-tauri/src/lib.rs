@@ -52,6 +52,7 @@ mod hidden_favorites;
 mod sonic_performance;
 mod soulseek;
 mod thumbnails;
+mod tmdb;
 mod events;
 mod updater;
 mod updates;

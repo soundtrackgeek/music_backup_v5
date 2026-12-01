@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.223.0] - 2026-12-01
+
+### Added
+
+- Added **TMDB Movie & TV Score Credits** integration (**Settings → Providers → Score credits · TMDB**) with secure Windows Credential Manager storage (and `.env` fallback for `TMDB_API_READACCESSTOKEN` / `TMDB_API_KEY` in development builds) plus Activity Center background syncing for non-game score albums.
+- Added database migration **v73** (`tmdb_score_matches` and `tmdb_score_credits`) to permanently cache matched TMDB movies and TV shows locally, including **Directors**, **Creators** (TV), **Writers** (with **Screenplay** and **Novel / Book** jobs preserved), **Composers**, **Top Billed Actors**, and a `based_on_book` flag for book/novel adaptations.
+- Added **Charts → Score Credits** with **People Charts** (rank Actors, Directors, Creators, Writers, Screenplay, and Novel/Book authors by score count, average album score, average rating, loved tracks, 5★ tracks, or book adaptations) and **Matched Scores** browsing, including a **Based on a book** filter and instant person drilldown (for example, listing every score featuring Sylvester Stallone).
+- Added a **Film & TV Credits** panel on score album detail views showing matched movie/TV metadata, book-adaptation and composer-verified badges, clickable credit chips that open that person in **Charts → Score Credits**, and a manual TMDB search/rematch picker.
+
 ## [0.222.0] - 2026-11-30
 
 ### Changed

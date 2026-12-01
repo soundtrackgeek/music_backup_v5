@@ -1,6 +1,7 @@
 import { SonicAnalysisPanel } from "../../components/SonicAnalysisPanel";
 import { SonicAlbumPanel } from "../../components/SonicAlbumPanel";
 import { SonicTimelinePanel } from "../../components/SonicTimelinePanel";
+import { ScoreCreditsPanel } from "../../components/ScoreCreditsPanel";
 import { TransitionRegion } from "../../components/TransitionRegion";
 import { AlbumDetailPanel } from "./AlbumPanels";
 import type { AppModel } from "../../app/useAppController";
@@ -18,6 +19,7 @@ export function AlbumsDetails({
     | "runAlbumExport"
     | "settings"
     | "openTimelineAlbum"
+    | "openScoreCreditPerson"
   >;
 }) {
   const {
@@ -30,9 +32,11 @@ export function AlbumsDetails({
     runAlbumExport,
     settings,
     openTimelineAlbum,
+    openScoreCreditPerson,
   } = model;
   return (
     <TransitionRegion>
+      {selectedAlbum && <ScoreCreditsPanel key={`tmdb:${selectedAlbum.albumId}`} albumId={selectedAlbum.albumId} onOpenPerson={openScoreCreditPerson} />}
       {selectedAlbum && <SonicAnalysisPanel key={selectedAlbum.albumId} albumId={selectedAlbum.albumId} onOpenAlbum={openTimelineAlbum} />}
       {selectedAlbum && <SonicAlbumPanel key={`sonic-album:${selectedAlbum.albumId}`} albumId={selectedAlbum.albumId} onOpenAlbum={openTimelineAlbum} />}
       {selectedAlbum && <SonicTimelinePanel albumId={selectedAlbum.albumId} />}

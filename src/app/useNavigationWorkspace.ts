@@ -55,6 +55,9 @@ type Inputs = Pick<
   | "setSelectedAlbumId"
   | "setAlbumPopularityError"
   | "setRelatedAlbumsError"
+  | "setArtistChartActive"
+  | "setScoreCreditsChartActive"
+  | "setScoreCreditsSeed"
 >;
 
 export function useNavigationWorkspace({
@@ -100,6 +103,9 @@ export function useNavigationWorkspace({
   setSelectedAlbumId,
   setAlbumPopularityError,
   setRelatedAlbumsError,
+  setArtistChartActive,
+  setScoreCreditsChartActive,
+  setScoreCreditsSeed,
 }: Inputs) {
   function resetDeferredArtistDetails(detailTab: ArtistDetailTab = "overview") {
     setArtistDetailTab(detailTab);
@@ -232,6 +238,21 @@ export function useNavigationWorkspace({
       setArtistAlbumPopularityError(message);
     }
   }
+  function openScoreCreditPerson(
+    personId: number,
+    personName: string,
+    roleGroup?: string,
+  ) {
+    setArtistChartActive(false);
+    setScoreCreditsChartActive(true);
+    setScoreCreditsSeed({
+      personId,
+      personName,
+      roleGroup: roleGroup ?? "all",
+    });
+    setActiveSection("Charts");
+  }
+
   return {
     resetDeferredArtistDetails,
     openArtistFromMusicMap,
@@ -244,5 +265,6 @@ export function useNavigationWorkspace({
     openTimelineAlbum,
     openTimelineTrack,
     openLastFmSource,
+    openScoreCreditPerson,
   };
 }

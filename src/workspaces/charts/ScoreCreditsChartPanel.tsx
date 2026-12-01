@@ -1,0 +1,794 @@
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  Clapperboard,
+  Film,
+  RefreshCw,
+  Search,
+  Tv,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  getTmdbPersonChart,
+  getTmdbScoreAlbums,
+  getTmdbScoreSyncStatus,
+  syncTmdbScoreCredits,
+} from "../../backend/tmdb";
+import { isTauriRuntime } from "../../backend/tauriClient";
+import { formatNumber } from "../../app/display";
+import type {
+  TmdbPersonChartRow,
+  TmdbScoreAlbumRow,
+  TmdbScoreSyncStatus,
+} from "../../bindings";
+
+export type ScoreCreditsFilterSeed = {
+  personId?: number | null;
+  personName?: string | null;
+  roleGroup?: string | null;
+};
+
+type Props = {
+  contentControl: ReactNode;
+  catalogRefreshKey: number;
+  seed?: ScoreCreditsFilterSeed | null;
+  onClearSeed?: () => void;
+  onOpenAlbum: (albumId: string) => void;
+};
+
+const ROLE_OPTIONS = [
+  { value: "all", label: "All roles" },
+  { value: "actor", label: "Actors" },
+  { value: "director", label: "Directors" },
+  { value: "creator", label: "Creators (TV)" },
+  { value: "writer", label: "Writers" },
+  { value: "screenplay", label: "Screenplay" },
+  { value: "novel", label: "Novel / Book" },
+] as const;
+
+const PERSON_SORT_OPTIONS = [
+  { value: "albumCount", label: "Score count" },
+  { value: "averageAlbumScore", label: "Avg album score" },
+  { value: "averageRating", label: "Avg rating" },
+  { value: "lovedTracks", label: "Loved tracks" },
+  { value: "fiveStarTracks", label: "5★ tracks" },
+  { value: "basedOnBookCount", label: "Book adaptations" },
+  { value: "name", label: "Name" },
+] as const;
+
+const ALBUM_SORT_OPTIONS = [
+  { value: "albumScore", label: "Album score" },
+  { value: "rating", label: "Rating" },
+  { value: "year", label: "Year" },
+  { value: "lovedTracks", label: "Loved tracks" },
+  { value: "title", label: "Title" },
+] as const;
+
+function formatRating(rating: number | null | undefined) {
+  if (rating == null) return "";
+  return `${(rating / 20).toFixed(1)}★`;
+}
+
+export function ScoreCreditsChartPanel({
+  contentControl,
+  catalogRefreshKey,
+  seed,
+  onClearSeed,
+  onOpenAlbum,
+}: Props) {
+  const desktop = isTauriRuntime();
+  const [viewMode, setViewMode] = useState<"people" | "albums">("people");
+  const [roleGroup, setRoleGroup] = useState<string>("all");
+  const [mediaType, setMediaType] = useState<"all" | "movie" | "tv">("all");
+  const [basedOnBookOnly, setBasedOnBookOnly] = useState(false);
+  const [search, setSearch] = useState("");
+  const [composer, setComposer] = useState("");
+  const [yearFrom, setYearFrom] = useState("");
+  const [yearTo, setYearTo] = useState("");
+  const [minAlbums, setMinAlbums] = useState("1");
+  const [personSortBy, setPersonSortBy] = useState("albumCount");
+  const [albumSortBy, setAlbumSortBy] = useState("albumScore");
+  const [sortDirection, setSortDirection] = useState<"desc" | "asc">("desc");
+
+  const [syncStatus, setSyncStatus] = useState<TmdbScoreSyncStatus | null>(null);
+  const [peopleRows, setPeopleRows] = useState<TmdbPersonChartRow[]>([]);
+  const [peopleTotal, setPeopleTotal] = useState(0);
+  const [albumRows, setAlbumRows] = useState<TmdbScoreAlbumRow[]>([]);
+  const [albumTotal, setAlbumTotal] = useState(0);
+  const [selectedPerson, setSelectedPerson] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
+  const [personAlbums, setPersonAlbums] = useState<TmdbScoreAlbumRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [personAlbumsLoading, setPersonAlbumsLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  // Apply external navigation seed (e.g. clicking Sylvester Stallone on an album)
+  useEffect(() => {
+    if (!seed) return;
+    if (seed.personId && seed.personName) {
+      setSelectedPerson({ id: seed.personId, name: seed.personName });
+      setSearch(seed.personName);
+      setViewMode("people");
+    } else if (seed.personName) {
+      setSearch(seed.personName);
+      setViewMode("people");
+    }
+    if (seed.roleGroup) {
+      setRoleGroup(seed.roleGroup);
+    }
+    onClearSeed?.();
+  }, [seed, onClearSeed]);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let cancelled = false;
+    void getTmdbScoreSyncStatus()
+      .then((status) => {
+        if (!cancelled) setSyncStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [desktop, catalogRefreshKey, reloadTick]);
+
+  const parsedYearFrom = yearFrom.trim() ? Number(yearFrom.trim()) : null;
+  const parsedYearTo = yearTo.trim() ? Number(yearTo.trim()) : null;
+  const parsedMinAlbums = minAlbums.trim() ? Number(minAlbums.trim()) : 1;
+
+  // Query People leaderboard or Matched Scores list
+  useEffect(() => {
+    if (!desktop) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError(null);
+      if (viewMode === "people") {
+        void getTmdbPersonChart({
+          roleGroup,
+          mediaType: mediaType === "all" ? null : mediaType,
+          basedOnBookOnly,
+          search: search.trim() || null,
+          composer: composer.trim() || null,
+          genre: null,
+          yearFrom: Number.isFinite(parsedYearFrom) ? parsedYearFrom : null,
+          yearTo: Number.isFinite(parsedYearTo) ? parsedYearTo : null,
+          minAlbums: Number.isFinite(parsedMinAlbums) ? parsedMinAlbums : 1,
+          sortBy: personSortBy,
+          sortDirection,
+          limit: 150,
+        })
+          .then((res) => {
+            if (!cancelled) {
+              setPeopleRows(res.rows);
+              setPeopleTotal(res.totalCount);
+            }
+          })
+          .catch((err) => {
+            if (!cancelled) {
+              setError(err instanceof Error ? err.message : String(err));
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setLoading(false);
+          });
+      } else {
+        void getTmdbScoreAlbums({
+          tmdbPersonId: null,
+          personName: null,
+          roleGroup,
+          mediaType: mediaType === "all" ? null : mediaType,
+          basedOnBookOnly,
+          search: search.trim() || null,
+          composer: composer.trim() || null,
+          genre: null,
+          yearFrom: Number.isFinite(parsedYearFrom) ? parsedYearFrom : null,
+          yearTo: Number.isFinite(parsedYearTo) ? parsedYearTo : null,
+          sortBy: albumSortBy,
+          sortDirection,
+          limit: 250,
+        })
+          .then((res) => {
+            if (!cancelled) {
+              setAlbumRows(res.rows);
+              setAlbumTotal(res.totalCount);
+            }
+          })
+          .catch((err) => {
+            if (!cancelled) {
+              setError(err instanceof Error ? err.message : String(err));
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setLoading(false);
+          });
+      }
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    desktop,
+    viewMode,
+    roleGroup,
+    mediaType,
+    basedOnBookOnly,
+    search,
+    composer,
+    parsedYearFrom,
+    parsedYearTo,
+    parsedMinAlbums,
+    personSortBy,
+    albumSortBy,
+    sortDirection,
+    catalogRefreshKey,
+    reloadTick,
+  ]);
+
+  // Query selected person's scores
+  useEffect(() => {
+    if (!desktop || !selectedPerson) {
+      setPersonAlbums([]);
+      return;
+    }
+    let cancelled = false;
+    setPersonAlbumsLoading(true);
+    void getTmdbScoreAlbums({
+      tmdbPersonId: selectedPerson.id,
+      personName: null,
+      roleGroup,
+      mediaType: mediaType === "all" ? null : mediaType,
+      basedOnBookOnly,
+      search: null,
+      composer: composer.trim() || null,
+      genre: null,
+      yearFrom: Number.isFinite(parsedYearFrom) ? parsedYearFrom : null,
+      yearTo: Number.isFinite(parsedYearTo) ? parsedYearTo : null,
+      sortBy: "albumScore",
+      sortDirection: "desc",
+      limit: 200,
+    })
+      .then((res) => {
+        if (!cancelled) setPersonAlbums(res.rows);
+      })
+      .catch(() => {
+        if (!cancelled) setPersonAlbums([]);
+      })
+      .finally(() => {
+        if (!cancelled) setPersonAlbumsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    desktop,
+    selectedPerson,
+    roleGroup,
+    mediaType,
+    basedOnBookOnly,
+    composer,
+    parsedYearFrom,
+    parsedYearTo,
+    reloadTick,
+  ]);
+
+  async function handleSync(limit: number) {
+    setSyncing(true);
+    setError(null);
+    setSyncMessage(null);
+    try {
+      const out = await syncTmdbScoreCredits(limit, false);
+      setSyncMessage(out.message);
+      setReloadTick((t) => t + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  return (
+    <div className="score-credits-chart-workspace">
+      <section className="query-panel chart-builder score-credits-builder">
+        <div className="search-row">
+          <div className="search-input">
+            <Search size={18} />
+            <input
+              type="text"
+              aria-label={
+                viewMode === "people"
+                  ? "Search actor, director, creator, or writer"
+                  : "Search score title, composer, or person"
+              }
+              placeholder={
+                viewMode === "people"
+                  ? "Find a person (e.g. Sylvester Stallone, Steven Spielberg)..."
+                  : "Search matched scores, composers, or people..."
+              }
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search ? (
+              <button
+                type="button"
+                className="icon-button compact"
+                aria-label="Clear search"
+                onClick={() => setSearch("")}
+              >
+                <X size={14} />
+              </button>
+            ) : null}
+          </div>
+          {contentControl}
+        </div>
+
+        <div className="score-credits-toolbar">
+          <div className="segmented-control" role="tablist" aria-label="Score credits view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "people"}
+              className={viewMode === "people" ? "active" : ""}
+              onClick={() => setViewMode("people")}
+            >
+              <Users size={15} />
+              <span>People Charts ({formatNumber(peopleTotal)})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "albums"}
+              className={viewMode === "albums" ? "active" : ""}
+              onClick={() => setViewMode("albums")}
+            >
+              <Clapperboard size={15} />
+              <span>Matched Scores ({formatNumber(syncStatus?.matchedAlbums ?? albumTotal)})</span>
+            </button>
+          </div>
+
+          <div className="score-credits-role-pills" role="group" aria-label="Role filter">
+            {ROLE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`score-role-pill${roleGroup === opt.value ? " active" : ""}`}
+                onClick={() => setRoleGroup(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="score-credits-filters">
+          <label className="criterion">
+            <span>Media</span>
+            <select
+              aria-label="Media type filter"
+              value={mediaType}
+              onChange={(e) =>
+                setMediaType(e.target.value as "all" | "movie" | "tv")
+              }
+            >
+              <option value="all">Movies &amp; TV</option>
+              <option value="movie">Movies only</option>
+              <option value="tv">TV series only</option>
+            </select>
+          </label>
+
+          <label className="criterion">
+            <span>Composer</span>
+            <input
+              type="text"
+              placeholder="e.g. Jerry Goldsmith"
+              value={composer}
+              onChange={(e) => setComposer(e.target.value)}
+            />
+          </label>
+
+          <label className="criterion">
+            <span>Year from</span>
+            <input
+              type="number"
+              placeholder="1970"
+              value={yearFrom}
+              onChange={(e) => setYearFrom(e.target.value)}
+            />
+          </label>
+
+          <label className="criterion">
+            <span>Year to</span>
+            <input
+              type="number"
+              placeholder="2026"
+              value={yearTo}
+              onChange={(e) => setYearTo(e.target.value)}
+            />
+          </label>
+
+          {viewMode === "people" ? (
+            <label className="criterion">
+              <span>Min scores</span>
+              <input
+                type="number"
+                min={1}
+                value={minAlbums}
+                onChange={(e) => setMinAlbums(e.target.value)}
+              />
+            </label>
+          ) : null}
+
+          <label className="criterion">
+            <span>Sort by</span>
+            <select
+              aria-label="Sort score credits by"
+              value={viewMode === "people" ? personSortBy : albumSortBy}
+              onChange={(e) =>
+                viewMode === "people"
+                  ? setPersonSortBy(e.target.value)
+                  : setAlbumSortBy(e.target.value)
+              }
+            >
+              {(viewMode === "people"
+                ? PERSON_SORT_OPTIONS
+                : ALBUM_SORT_OPTIONS
+              ).map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <button
+            type="button"
+            className="secondary-button compact score-sort-dir-btn"
+            onClick={() =>
+              setSortDirection((dir) => (dir === "desc" ? "asc" : "desc"))
+            }
+          >
+            {sortDirection === "desc" ? (
+              <>
+                <ArrowDown size={14} /> Desc
+              </>
+            ) : (
+              <>
+                <ArrowUp size={14} /> Asc
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`score-book-toggle${basedOnBookOnly ? " active" : ""}`}
+            aria-pressed={basedOnBookOnly}
+            onClick={() => setBasedOnBookOnly((v) => !v)}
+          >
+            <BookOpen size={15} />
+            <span>Based on a book</span>
+          </button>
+        </div>
+
+        {syncStatus ? (
+          <div className="score-credits-sync-bar">
+            <span>
+              TMDB coverage:{" "}
+              <strong>
+                {formatNumber(syncStatus.matchedAlbums)} /{" "}
+                {formatNumber(syncStatus.eligibleAlbums)}
+              </strong>{" "}
+              movie &amp; TV scores ({formatNumber(syncStatus.movieMatches)}{" "}
+              movies, {formatNumber(syncStatus.tvMatches)} TV,{" "}
+              {formatNumber(syncStatus.basedOnBookMatches)} based on a book) ·{" "}
+              {formatNumber(syncStatus.pendingAlbums)} pending
+            </span>
+            <div className="score-credits-sync-actions">
+              {syncStatus.pendingAlbums > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    className="secondary-button compact"
+                    disabled={!desktop || syncing}
+                    onClick={() => void handleSync(50)}
+                  >
+                    <RefreshCw size={14} />
+                    <span>{syncing ? "Syncing..." : "Sync 50 scores"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button compact"
+                    disabled={!desktop || syncing}
+                    onClick={() => void handleSync(0)}
+                  >
+                    <Clapperboard size={14} />
+                    <span>
+                      {syncing
+                        ? "Syncing..."
+                        : `Sync all (${formatNumber(syncStatus.pendingAlbums)})`}
+                    </span>
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {syncMessage ? (
+          <p role="status" className="success-message">
+            {syncMessage}
+          </p>
+        ) : null}
+        {error ? (
+          <p role="alert" className="error-message">
+            {error}
+          </p>
+        ) : null}
+      </section>
+
+      {viewMode === "people" ? (
+        <div className="score-credits-split">
+          <section className="results-panel score-credits-table-panel">
+            {loading && peopleRows.length === 0 ? (
+              <p className="empty-state">Loading score credit charts...</p>
+            ) : peopleRows.length === 0 ? (
+              <p className="empty-state">
+                {(syncStatus?.matchedAlbums ?? 0) === 0
+                  ? "No scores matched with TMDB yet. Click Sync scores above (or configure TMDB in Settings > Providers) to build director, creator, writer, and actor charts."
+                  : "No people match the current filters."}
+              </p>
+            ) : (
+              <div className="score-credits-table" role="table" aria-label="Score credits leaderboard">
+                <div className="score-credits-row head" role="row">
+                  <span role="columnheader">#</span>
+                  <span role="columnheader">Person</span>
+                  <span role="columnheader">Roles</span>
+                  <span role="columnheader">Scores</span>
+                  <span role="columnheader">Book</span>
+                  <span role="columnheader">Avg Score</span>
+                  <span role="columnheader">Avg Rating</span>
+                  <span role="columnheader">Loved</span>
+                  <span role="columnheader">Top Composers</span>
+                </div>
+                {peopleRows.map((row, index) => {
+                  const isSelected = selectedPerson?.id === row.tmdbPersonId;
+                  return (
+                    <div
+                      key={row.tmdbPersonId}
+                      role="row"
+                      tabIndex={0}
+                      className={`score-credits-row selectable${isSelected ? " selected" : ""}`}
+                      onClick={() =>
+                        setSelectedPerson({
+                          id: row.tmdbPersonId,
+                          name: row.personName,
+                        })
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedPerson({
+                            id: row.tmdbPersonId,
+                            name: row.personName,
+                          });
+                        }
+                      }}
+                    >
+                      <span role="cell">{index + 1}</span>
+                      <span role="cell" className="score-person-cell">
+                        <strong>{row.personName}</strong>
+                        {row.sampleTitles.length > 0 ? (
+                          <small>{row.sampleTitles.join(" · ")}</small>
+                        ) : null}
+                      </span>
+                      <span role="cell" className="score-roles-cell">
+                        {row.roles.join(", ")}
+                      </span>
+                      <span role="cell">
+                        <strong>{formatNumber(row.albumCount)}</strong>
+                        {row.tvCount > 0 ? (
+                          <small className="score-sub-count">
+                            {" "}
+                            ({row.movieCount}M/{row.tvCount}TV)
+                          </small>
+                        ) : null}
+                      </span>
+                      <span role="cell">
+                        {row.basedOnBookCount > 0 ? (
+                          <span className="score-book-pill">
+                            {row.basedOnBookCount}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </span>
+                      <span role="cell">
+                        {row.averageAlbumScore == null
+                          ? "—"
+                          : row.averageAlbumScore.toFixed(2)}
+                      </span>
+                      <span role="cell">
+                        {formatRating(row.averageRating) || "—"}
+                      </span>
+                      <span role="cell">{formatNumber(row.lovedTracks)}</span>
+                      <span role="cell" className="score-composers-cell">
+                        {row.topComposers.join(", ")}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {selectedPerson ? (
+            <section
+              className="results-panel score-person-drilldown"
+              aria-label={`Scores featuring ${selectedPerson.name}`}
+            >
+              <header className="score-drilldown-header">
+                <div>
+                  <h3>{selectedPerson.name}</h3>
+                  <p>
+                    {personAlbumsLoading
+                      ? "Loading scores..."
+                      : `${formatNumber(personAlbums.length)} matching score${personAlbums.length === 1 ? "" : "s"}`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="ghost-button compact"
+                  onClick={() => setSelectedPerson(null)}
+                >
+                  <X size={14} />
+                  <span>Close</span>
+                </button>
+              </header>
+
+              <div className="score-drilldown-list">
+                {personAlbums.map((item) => (
+                  <button
+                    key={item.albumId}
+                    type="button"
+                    className="score-drilldown-card"
+                    onClick={() => onOpenAlbum(item.albumId)}
+                  >
+                    <div className="score-drilldown-card-main">
+                      <div className="score-drilldown-card-title">
+                        <span className="score-media-badge">
+                          {item.mediaType === "tv" ? (
+                            <Tv size={11} />
+                          ) : (
+                            <Film size={11} />
+                          )}
+                          {item.mediaType === "tv" ? "TV" : "Movie"}
+                        </span>
+                        <strong>{item.album}</strong>
+                        {item.releaseYear ?? item.year ? (
+                          <span className="score-year-tag">
+                            ({item.releaseYear ?? item.year})
+                          </span>
+                        ) : null}
+                        {item.basedOnBook ? (
+                          <span className="score-book-badge">
+                            <BookOpen size={11} />
+                            Book
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="score-drilldown-card-meta">
+                        <span>{item.albumArtistDisplay ?? "Unknown composer"}</span>
+                        {item.matchedPersonRoles.length > 0 ? (
+                          <span>· {item.matchedPersonRoles.join(", ")}</span>
+                        ) : null}
+                        {item.directors.length > 0 ? (
+                          <span>· Dir: {item.directors.slice(0, 2).join(", ")}</span>
+                        ) : item.creators.length > 0 ? (
+                          <span>· Created by: {item.creators.slice(0, 2).join(", ")}</span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="score-drilldown-card-stats">
+                      {item.albumScore != null ? (
+                        <strong>{item.albumScore.toFixed(2)}</strong>
+                      ) : null}
+                      {item.effectiveAlbumRating != null ? (
+                        <small>{formatRating(item.effectiveAlbumRating)}</small>
+                      ) : null}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </div>
+      ) : (
+        <section className="results-panel score-credits-table-panel">
+          {loading && albumRows.length === 0 ? (
+            <p className="empty-state">Loading matched scores...</p>
+          ) : albumRows.length === 0 ? (
+            <p className="empty-state">
+              No matched scores found for the current filters.
+            </p>
+          ) : (
+            <div className="score-credits-table albums-mode" role="table" aria-label="Matched movie and TV scores">
+              <div className="score-credits-row head" role="row">
+                <span role="columnheader">#</span>
+                <span role="columnheader">Score / Title</span>
+                <span role="columnheader">Composer</span>
+                <span role="columnheader">Type</span>
+                <span role="columnheader">Year</span>
+                <span role="columnheader">Director / Creator</span>
+                <span role="columnheader">Book / Novel</span>
+                <span role="columnheader">Score</span>
+                <span role="columnheader">Rating</span>
+              </div>
+              {albumRows.map((row, index) => (
+                <div
+                  key={row.albumId}
+                  role="row"
+                  tabIndex={0}
+                  className="score-credits-row selectable"
+                  onClick={() => onOpenAlbum(row.albumId)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onOpenAlbum(row.albumId);
+                    }
+                  }}
+                >
+                  <span role="cell">{index + 1}</span>
+                  <span role="cell" className="score-person-cell">
+                    <strong>{row.album}</strong>
+                    {row.tmdbTitle && row.tmdbTitle !== row.album ? (
+                      <small>TMDB: {row.tmdbTitle}</small>
+                    ) : null}
+                  </span>
+                  <span role="cell">{row.albumArtistDisplay ?? ""}</span>
+                  <span role="cell">
+                    <span className="score-media-badge">
+                      {row.mediaType === "tv" ? "TV" : "Movie"}
+                    </span>
+                  </span>
+                  <span role="cell">{row.releaseYear ?? row.year ?? ""}</span>
+                  <span role="cell">
+                    {row.directors.length > 0
+                      ? row.directors.slice(0, 2).join(", ")
+                      : row.creators.slice(0, 2).join(", ")}
+                  </span>
+                  <span role="cell">
+                    {row.basedOnBook ? (
+                      <span className="score-book-badge">
+                        <BookOpen size={11} />
+                        {row.novelAuthors.length > 0
+                          ? row.novelAuthors[0]
+                          : "Based on a book"}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </span>
+                  <span role="cell">
+                    {row.albumScore == null ? "—" : row.albumScore.toFixed(2)}
+                  </span>
+                  <span role="cell">
+                    {formatRating(row.effectiveAlbumRating) || "—"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

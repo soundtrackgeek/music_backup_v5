@@ -22,6 +22,7 @@ function renderWorkspace(artistChartActive: boolean) {
   const setChartExportResult = vi.fn();
   const setters = {
     setArtistChartActive: vi.fn(),
+    setScoreCreditsChartActive: vi.fn(),
     setArtistChartRequest: vi.fn(),
     setChartConfig: vi.fn(),
     setChartTableSort: vi.fn(),
@@ -35,6 +36,7 @@ function renderWorkspace(artistChartActive: boolean) {
       chartConfig,
       activeSection: "Albums",
       artistChartActive,
+      scoreCreditsChartActive: false,
       artistChartRequest,
       setChartExportResult,
       chartResponse: null,

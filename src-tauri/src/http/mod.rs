@@ -414,6 +414,7 @@ fn host_interval(host: &str) -> Duration {
         "ws.audioscrobbler.com" => Duration::from_millis(350),
         "api.listenbrainz.org" => Duration::from_millis(500),
         "api.deezer.com" => Duration::from_millis(200),
+        "api.themoviedb.org" => Duration::from_millis(80),
         "archive.org" => Duration::from_millis(1200),
         host if host.ends_with(".archive.org") => Duration::from_millis(1200),
         _ => Duration::from_millis(100),

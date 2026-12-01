@@ -11,7 +11,8 @@ import {
   ListMusic,
   Users,
   Save,
-  Search
+  Search,
+  Clapperboard
 } from "lucide-react";
 import {
   Metric
@@ -64,9 +65,12 @@ import {
 import {
   ArtistChartPanel
 } from "./ArtistChartPanel";
+import {
+  ScoreCreditsChartPanel
+} from "./ScoreCreditsChartPanel";
 import type { AppModel } from "../../app/useAppController";
-export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" | "setChartTableSort" | "loadData" | "chartConfig" | "status" | "chartTotal" | "chartRows" | "savedCharts" | "chartLunaLaunch" | "setChartError" | "chartRequest" | "updateChartConfig" | "setChartBrowseView" | "updateChartFilters" | "genreSuggestionOptions" | "requestGenreSuggestionRefresh" | "advancedChartControlCount" | "applyChartTemplate" | "chartSourceFilterCount" | "originCountryOptions" | "settings" | "currentChartCompletenessRange" | "currentChartGridCoverSize" | "toggleChartColumn" | "isChartLoading" | "chartError" | "chartResponse" | "chartTableSort" | "sortChartBy" | "openTimelineAlbum" | "openArtistFromMusicMap" | "openGenreFromBrowse" | "artistChartActive" | "setArtistChartActive" | "artistChartRequest" | "artistChartResponse" | "artistChartError" | "isArtistChartLoading" | "updateArtistChartRequest" | "updateArtistChartFilters" | "resetArtistChart"> }) {
-  const { setChartConfig, setChartTableSort, loadData, chartConfig, status, chartTotal, chartRows, savedCharts, chartLunaLaunch, setChartError, chartRequest, updateChartConfig, setChartBrowseView, updateChartFilters, genreSuggestionOptions, requestGenreSuggestionRefresh, advancedChartControlCount, applyChartTemplate, chartSourceFilterCount, originCountryOptions, settings, currentChartCompletenessRange, currentChartGridCoverSize, toggleChartColumn, isChartLoading, chartError, chartResponse, chartTableSort, sortChartBy, openTimelineAlbum, openArtistFromMusicMap, openGenreFromBrowse, artistChartActive, setArtistChartActive, artistChartRequest, artistChartResponse, artistChartError, isArtistChartLoading, updateArtistChartRequest, updateArtistChartFilters, resetArtistChart } = model;
+export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" | "setChartTableSort" | "loadData" | "chartConfig" | "status" | "chartTotal" | "chartRows" | "savedCharts" | "chartLunaLaunch" | "setChartError" | "chartRequest" | "updateChartConfig" | "setChartBrowseView" | "updateChartFilters" | "genreSuggestionOptions" | "requestGenreSuggestionRefresh" | "advancedChartControlCount" | "applyChartTemplate" | "chartSourceFilterCount" | "originCountryOptions" | "settings" | "currentChartCompletenessRange" | "currentChartGridCoverSize" | "toggleChartColumn" | "isChartLoading" | "chartError" | "chartResponse" | "chartTableSort" | "sortChartBy" | "openTimelineAlbum" | "openArtistFromMusicMap" | "openGenreFromBrowse" | "artistChartActive" | "setArtistChartActive" | "artistChartRequest" | "artistChartResponse" | "artistChartError" | "isArtistChartLoading" | "updateArtistChartRequest" | "updateArtistChartFilters" | "resetArtistChart" | "scoreCreditsChartActive" | "setScoreCreditsChartActive" | "scoreCreditsSeed" | "setScoreCreditsSeed" | "catalogRefreshKey"> }) {
+  const { setChartConfig, setChartTableSort, loadData, chartConfig, status, chartTotal, chartRows, savedCharts, chartLunaLaunch, setChartError, chartRequest, updateChartConfig, setChartBrowseView, updateChartFilters, genreSuggestionOptions, requestGenreSuggestionRefresh, advancedChartControlCount, applyChartTemplate, chartSourceFilterCount, originCountryOptions, settings, currentChartCompletenessRange, currentChartGridCoverSize, toggleChartColumn, isChartLoading, chartError, chartResponse, chartTableSort, sortChartBy, openTimelineAlbum, openArtistFromMusicMap, openGenreFromBrowse, artistChartActive, setArtistChartActive, artistChartRequest, artistChartResponse, artistChartError, isArtistChartLoading, updateArtistChartRequest, updateArtistChartFilters, resetArtistChart, scoreCreditsChartActive, setScoreCreditsChartActive, scoreCreditsSeed, setScoreCreditsSeed, catalogRefreshKey } = model;
 
   const contentControl = (
     <div
@@ -75,7 +79,9 @@ export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" |
     >
       <button
         className={
-          !artistChartActive && chartConfig.request.view === "albums"
+          !artistChartActive &&
+          !scoreCreditsChartActive &&
+          chartConfig.request.view === "albums"
             ? "active"
             : ""
         }
@@ -87,7 +93,9 @@ export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" |
       </button>
       <button
         className={
-          !artistChartActive && chartConfig.request.view === "tracks"
+          !artistChartActive &&
+          !scoreCreditsChartActive &&
+          chartConfig.request.view === "tracks"
             ? "active"
             : ""
         }
@@ -98,12 +106,26 @@ export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" |
         <span>Tracks</span>
       </button>
       <button
-        className={artistChartActive ? "active" : ""}
+        className={artistChartActive && !scoreCreditsChartActive ? "active" : ""}
         type="button"
-        onClick={() => setArtistChartActive(true)}
+        onClick={() => {
+          setScoreCreditsChartActive(false);
+          setArtistChartActive(true);
+        }}
       >
         <Users size={16} />
         <span>Artists</span>
+      </button>
+      <button
+        className={scoreCreditsChartActive ? "active" : ""}
+        type="button"
+        onClick={() => {
+          setArtistChartActive(false);
+          setScoreCreditsChartActive(true);
+        }}
+      >
+        <Clapperboard size={16} />
+        <span>Score Credits</span>
       </button>
     </div>
   );
@@ -186,7 +208,15 @@ export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" |
               />
             </section>
 
-            {artistChartActive ? (
+            {scoreCreditsChartActive ? (
+              <ScoreCreditsChartPanel
+                contentControl={contentControl}
+                catalogRefreshKey={catalogRefreshKey}
+                seed={scoreCreditsSeed}
+                onClearSeed={() => setScoreCreditsSeed(null)}
+                onOpenAlbum={openTimelineAlbum}
+              />
+            ) : artistChartActive ? (
               <ArtistChartPanel
                 request={artistChartRequest}
                 response={artistChartResponse}

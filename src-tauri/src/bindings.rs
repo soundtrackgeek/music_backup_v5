@@ -12,6 +12,7 @@ use tauri_specta::{Builder, ErrorHandlingMode};
 
 use super::{
     artist_artwork,
+    tmdb,
     artist_identity,
     listening,
     review,
@@ -462,7 +463,20 @@ fn builder() -> Builder<Wry> {
         set_playlist_automation,
         refresh_smart_playlist,
         discover_outside_library,
-        export_playlist
+        export_playlist,
+        tmdb::get_tmdb_credential_status,
+        tmdb::save_tmdb_credentials,
+        tmdb::delete_tmdb_credentials,
+        tmdb::test_tmdb_connection,
+        tmdb::get_tmdb_score_sync_status,
+        tmdb::sync_tmdb_score_credits,
+        tmdb::get_album_tmdb_credits,
+        tmdb::fetch_album_tmdb_credits,
+        tmdb::search_tmdb_titles,
+        tmdb::set_album_tmdb_match,
+        tmdb::clear_album_tmdb_match,
+        tmdb::get_tmdb_person_chart,
+        tmdb::get_tmdb_score_albums
     ];
     Builder::<Wry>::new()
         .commands(commands)

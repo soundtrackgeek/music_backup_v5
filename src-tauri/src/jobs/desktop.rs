@@ -153,6 +153,18 @@ const HANDLERS: &[Registration] = &[
         |app, p| encode(crate::artist_artwork::sync(app, serde_json::from_value(p["limit"].clone())?)?)
     ),
     registration!(
+        "tmdbScoreCredits",
+        "TMDB score credits",
+        false,
+        true,
+        true,
+        |app, p| encode(crate::tmdb::sync(
+            app,
+            serde_json::from_value(p["limit"].clone())?,
+            serde_json::from_value(p["retryUnmatched"].clone()).unwrap_or(false),
+        )?)
+    ),
+    registration!(
         "musicDoctor",
         "Music Doctor sync",
         false,

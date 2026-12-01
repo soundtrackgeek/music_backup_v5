@@ -41,16 +41,16 @@ import {
 import { artistChartMetricLabel, createArtistChartRequest } from "../../app/artistChart";
 import type { WorkspaceStores } from "../../app/WorkspaceStoresProvider";
 
-type Inputs = Pick<WorkspaceStores, "chartConfig" | "activeSection" | "setIsChartLoading" | "setChartError" | "setChartResponse" | "catalogRefreshKey" | "setChartConfig" | "setChartExportResult" | "setChartTableSort" | "chartName" | "setSavedCharts" | "setChartName" | "chartResponse" | "artistChartActive" | "setArtistChartActive" | "artistChartRequest" | "setArtistChartRequest" | "setArtistChartResponse" | "setArtistChartError" | "setIsArtistChartLoading">;
+type Inputs = Pick<WorkspaceStores, "chartConfig" | "activeSection" | "setIsChartLoading" | "setChartError" | "setChartResponse" | "catalogRefreshKey" | "setChartConfig" | "setChartExportResult" | "setChartTableSort" | "chartName" | "setSavedCharts" | "setChartName" | "chartResponse" | "artistChartActive" | "setArtistChartActive" | "artistChartRequest" | "setArtistChartRequest" | "setArtistChartResponse" | "setArtistChartError" | "setIsArtistChartLoading" | "scoreCreditsChartActive" | "setScoreCreditsChartActive">;
 
-export function useChartsWorkspace({ chartConfig, activeSection, setIsChartLoading, setChartError, setChartResponse, catalogRefreshKey, setChartConfig, setChartExportResult, setChartTableSort, chartName, setSavedCharts, setChartName, chartResponse, artistChartActive, setArtistChartActive, artistChartRequest, setArtistChartRequest, setArtistChartResponse, setArtistChartError, setIsArtistChartLoading }: Inputs) {
+export function useChartsWorkspace({ chartConfig, activeSection, setIsChartLoading, setChartError, setChartResponse, catalogRefreshKey, setChartConfig, setChartExportResult, setChartTableSort, chartName, setSavedCharts, setChartName, chartResponse, artistChartActive, setArtistChartActive, artistChartRequest, setArtistChartRequest, setArtistChartResponse, setArtistChartError, setIsArtistChartLoading, scoreCreditsChartActive, setScoreCreditsChartActive }: Inputs) {
   const chartRequest = useMemo(
     () => chartRequestFromConfig(chartConfig),
     [chartConfig],
   );
 
   useEffect(() => {
-    if (activeSection !== "Charts" || artistChartActive) {
+    if (activeSection !== "Charts" || artistChartActive || scoreCreditsChartActive) {
       return;
     }
 
@@ -85,12 +85,12 @@ export function useChartsWorkspace({ chartConfig, activeSection, setIsChartLoadi
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeSection, catalogRefreshKey, chartRequest, artistChartActive]);
+  }, [activeSection, catalogRefreshKey, chartRequest, artistChartActive, scoreCreditsChartActive]);
 
   const artistChartQueue = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
-    if (activeSection !== "Charts" || !artistChartActive) {
+    if (activeSection !== "Charts" || !artistChartActive || scoreCreditsChartActive) {
       return;
     }
 
@@ -133,7 +133,7 @@ export function useChartsWorkspace({ chartConfig, activeSection, setIsChartLoadi
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeSection, catalogRefreshKey, artistChartRequest, artistChartActive]);
+  }, [activeSection, catalogRefreshKey, artistChartRequest, artistChartActive, scoreCreditsChartActive]);
 
   function updateArtistChartRequest(values: Partial<ArtistChartRequest>) {
     setArtistChartRequest((previous) => ({ ...previous, ...values, offset: 0 }));
@@ -240,6 +240,7 @@ export function useChartsWorkspace({ chartConfig, activeSection, setIsChartLoadi
   /** Load a saved chart and switch to the tab it was saved from (Albums, Tracks or Artists). */
   function openSavedChart(chart: SavedChart) {
     const config = normalizeChartConfigForClient(chart.config);
+    setScoreCreditsChartActive(false);
     if (config.artistChart) {
       const defaults = createArtistChartRequest();
       setArtistChartRequest({
@@ -278,6 +279,7 @@ export function useChartsWorkspace({ chartConfig, activeSection, setIsChartLoadi
 
   function setChartBrowseView(view: BrowseView) {
     setArtistChartActive(false);
+    setScoreCreditsChartActive(false);
     setChartConfig((previous) => ({
       ...createChartConfig(view),
       viewMode: previous.viewMode,

@@ -532,3 +532,309 @@
   gap: 6px;
   font-size: 13px;
 }
+
+
+/* Score Credits Charts & Explorer */
+.score-credits-chart-workspace {
+  display: grid;
+  gap: 14px;
+}
+
+.score-credits-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.score-credits-role-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.score-role-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #d7e2de;
+  background: var(--palette-white, #ffffff);
+  color: #364540;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.score-role-pill.active {
+  border-color: #0f766e;
+  background: #0f766e;
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .score-role-pill {
+  border-color: rgba(152, 189, 178, 0.25);
+  background: rgba(24, 38, 34, 0.9);
+  color: #cfe0da;
+}
+
+:root[data-theme="dark"] .score-role-pill.active {
+  border-color: #3db39e;
+  background: #147a6f;
+  color: #ffffff;
+}
+
+.score-credits-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.score-credits-filters .criterion {
+  min-width: 110px;
+}
+
+.score-sort-dir-btn {
+  height: 36px;
+}
+
+.score-book-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid #d7e2de;
+  background: var(--palette-white, #ffffff);
+  color: #3a4a45;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.score-book-toggle.active {
+  border-color: #b47814;
+  background: rgba(180, 120, 20, 0.14);
+  color: #8f5c0c;
+}
+
+:root[data-theme="dark"] .score-book-toggle {
+  border-color: rgba(152, 189, 178, 0.25);
+  background: rgba(24, 38, 34, 0.9);
+  color: #cfe0da;
+}
+
+:root[data-theme="dark"] .score-book-toggle.active {
+  border-color: #e4ad4b;
+  background: rgba(235, 178, 72, 0.18);
+  color: #f3c978;
+}
+
+.score-credits-sync-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #e0e8e5;
+  font-size: 12px;
+  color: #55645f;
+}
+
+:root[data-theme="dark"] .score-credits-sync-bar {
+  border-top-color: rgba(152, 189, 178, 0.18);
+  color: #a6bbb4;
+}
+
+.score-credits-sync-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.score-credits-split {
+  display: grid;
+  gap: 14px;
+}
+
+.score-credits-table {
+  display: grid;
+  overflow-x: auto;
+}
+
+.score-credits-row {
+  display: grid;
+  grid-template-columns: 42px minmax(180px, 1.8fr) minmax(110px, 1fr) 92px 62px 84px 84px 68px minmax(140px, 1.3fr);
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #e6eeeb;
+  font-size: 13px;
+}
+
+.score-credits-table.albums-mode .score-credits-row {
+  grid-template-columns: 42px minmax(200px, 2fr) minmax(130px, 1.2fr) 68px 64px minmax(130px, 1.2fr) minmax(130px, 1.2fr) 72px 72px;
+}
+
+:root[data-theme="dark"] .score-credits-row {
+  border-bottom-color: rgba(152, 189, 178, 0.12);
+}
+
+.score-credits-row.head {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #65736e;
+}
+
+.score-credits-row.selectable {
+  cursor: pointer;
+}
+
+.score-credits-row.selectable:hover {
+  background: rgba(15, 118, 110, 0.06);
+}
+
+.score-credits-row.selectable.selected {
+  background: rgba(15, 118, 110, 0.12);
+}
+
+.score-person-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.score-person-cell small {
+  color: #6b7a75;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.score-roles-cell,
+.score-composers-cell {
+  font-size: 12px;
+  color: #54635e;
+}
+
+:root[data-theme="dark"] .score-roles-cell,
+:root[data-theme="dark"] .score-composers-cell,
+:root[data-theme="dark"] .score-person-cell small {
+  color: #9cb3ac;
+}
+
+.score-sub-count {
+  font-size: 11px;
+  color: #6b7a75;
+}
+
+.score-book-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(180, 120, 20, 0.14);
+  color: #8f5c0c;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.score-person-drilldown {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+}
+
+.score-drilldown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.score-drilldown-header h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.score-drilldown-header p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #65736e;
+}
+
+.score-drilldown-list {
+  display: grid;
+  gap: 6px;
+}
+
+.score-drilldown-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #dfe7e4;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.score-drilldown-card:hover {
+  border-color: #0f766e;
+  background: rgba(15, 118, 110, 0.06);
+}
+
+:root[data-theme="dark"] .score-drilldown-card {
+  border-color: rgba(152, 189, 178, 0.18);
+}
+
+.score-drilldown-card-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.score-drilldown-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.score-drilldown-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: #65736e;
+}
+
+:root[data-theme="dark"] .score-drilldown-card-meta {
+  color: #9cb3ac;
+}
+
+.score-drilldown-card-stats {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.score-drilldown-card-stats small {
+  font-size: 11px;
+  color: #65736e;
+}

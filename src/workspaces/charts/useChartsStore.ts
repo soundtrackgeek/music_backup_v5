@@ -11,6 +11,7 @@ import {
   createChartConfig
 } from "../../app/requests";
 import { createArtistChartRequest } from "../../app/artistChart";
+import type { ScoreCreditsFilterSeed } from "./ScoreCreditsChartPanel";
 import {
   useMemo
 } from "react";
@@ -30,6 +31,8 @@ type ChartsState = {
   artistChartResponse: ArtistChartResponse | null;
   artistChartError: string | null;
   isArtistChartLoading: boolean;
+  scoreCreditsChartActive: boolean;
+  scoreCreditsSeed: ScoreCreditsFilterSeed | null;
 };
 
 function createInitialState(): ChartsState {
@@ -47,16 +50,18 @@ function createInitialState(): ChartsState {
   const artistChartResponse: ArtistChartResponse | null = null;
   const artistChartError: string | null = null;
   const isArtistChartLoading: boolean = false;
-  return { savedCharts, chartConfig, chartTableSort, chartResponse, chartName, chartError, isChartLoading, chartExportResult, artistChartActive, artistChartRequest, artistChartResponse, artistChartError, isArtistChartLoading };
+  const scoreCreditsChartActive: boolean = false;
+  const scoreCreditsSeed: ScoreCreditsFilterSeed | null = null;
+  return { savedCharts, chartConfig, chartTableSort, chartResponse, chartName, chartError, isChartLoading, chartExportResult, artistChartActive, artistChartRequest, artistChartResponse, artistChartError, isArtistChartLoading, scoreCreditsChartActive, scoreCreditsSeed };
 }
 
 function useChartsStoreValue() {
   const [state, dispatch] = useReducer(workspaceReducer<ChartsState>, undefined, createInitialState);
-  const { savedCharts, chartConfig, chartTableSort, chartResponse, chartName, chartError, isChartLoading, chartExportResult, artistChartActive, artistChartRequest, artistChartResponse, artistChartError, isArtistChartLoading } = state;
-  const setters = useMemo(() => createWorkspaceSetters<ChartsState>(dispatch, ["savedCharts", "chartConfig", "chartTableSort", "chartResponse", "chartName", "chartError", "isChartLoading", "chartExportResult", "artistChartActive", "artistChartRequest", "artistChartResponse", "artistChartError", "isArtistChartLoading"]), [dispatch]);
-  const { setSavedCharts, setChartConfig, setChartTableSort, setChartResponse, setChartName, setChartError, setIsChartLoading, setChartExportResult, setArtistChartActive, setArtistChartRequest, setArtistChartResponse, setArtistChartError, setIsArtistChartLoading } = setters;
+  const { savedCharts, chartConfig, chartTableSort, chartResponse, chartName, chartError, isChartLoading, chartExportResult, artistChartActive, artistChartRequest, artistChartResponse, artistChartError, isArtistChartLoading, scoreCreditsChartActive, scoreCreditsSeed } = state;
+  const setters = useMemo(() => createWorkspaceSetters<ChartsState>(dispatch, ["savedCharts", "chartConfig", "chartTableSort", "chartResponse", "chartName", "chartError", "isChartLoading", "chartExportResult", "artistChartActive", "artistChartRequest", "artistChartResponse", "artistChartError", "isArtistChartLoading", "scoreCreditsChartActive", "scoreCreditsSeed"]), [dispatch]);
+  const { setSavedCharts, setChartConfig, setChartTableSort, setChartResponse, setChartName, setChartError, setIsChartLoading, setChartExportResult, setArtistChartActive, setArtistChartRequest, setArtistChartResponse, setArtistChartError, setIsArtistChartLoading, setScoreCreditsChartActive, setScoreCreditsSeed } = setters;
 
-  return { savedCharts, setSavedCharts, chartConfig, setChartConfig, chartTableSort, setChartTableSort, chartResponse, setChartResponse, chartName, setChartName, chartError, setChartError, isChartLoading, setIsChartLoading, chartExportResult, setChartExportResult, artistChartActive, setArtistChartActive, artistChartRequest, setArtistChartRequest, artistChartResponse, setArtistChartResponse, artistChartError, setArtistChartError, isArtistChartLoading, setIsArtistChartLoading };
+  return { savedCharts, setSavedCharts, chartConfig, setChartConfig, chartTableSort, setChartTableSort, chartResponse, setChartResponse, chartName, setChartName, chartError, setChartError, isChartLoading, setIsChartLoading, chartExportResult, setChartExportResult, artistChartActive, setArtistChartActive, artistChartRequest, setArtistChartRequest, artistChartResponse, setArtistChartResponse, artistChartError, setArtistChartError, isArtistChartLoading, setIsArtistChartLoading, scoreCreditsChartActive, setScoreCreditsChartActive, scoreCreditsSeed, setScoreCreditsSeed };
 }
 
 export const { Provider: ChartsStoreProvider, useStore: useChartsStore } = createWorkspaceContext(useChartsStoreValue, "charts");

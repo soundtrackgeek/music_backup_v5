@@ -1,5 +1,15 @@
 # Music Library
 
+## TMDB Movie & TV Score Credits (0.223.0)
+
+Connect your free TMDB Read Access Token (or API Key) in **Settings → Providers → Score credits · TMDB** (or `TMDB_API_READACCESSTOKEN` / `TMDB_API_KEY` in `.env` during local development) to enrich movie and TV score albums (excluding video game scores) with permanent local credits:
+
+- **Automatic matching:** Strips common soundtrack/score/season suffixes, matches within ±1 year, and verifies the album artist against TMDB's `Original Music Composer` credit.
+- **Full credits stored locally:** Saves **Directors**, **Creators** (for TV series), **Writers** (preserving **Screenplay**, **Novel**, **Book**, and other writing jobs), **Composers**, and **Top Billed Actors** in SQLite (`tmdb_score_matches` and `tmdb_score_credits`, schema v73).
+- **Book adaptation tracking:** Automatically flags movies and TV shows adapted from novels/books so you can filter scores based on book adaptations.
+- **Charts → Score Credits:** Rank actors, directors, creators, writers, screenplay writers, and novel authors across your score library, filter by Movie/TV, composer, year range, or **Based on a book**, and click any person (for example, Sylvester Stallone) to view every score they appear in.
+- **Album details & manual overrides:** View clickable credit chips on any movie/TV score album, jump straight to a person's scores, or manually search and override a TMDB match.
+
 ## Play in Aurora
 
 Use **Play in Aurora** or **Queue in Aurora** on an album, track, discovery
