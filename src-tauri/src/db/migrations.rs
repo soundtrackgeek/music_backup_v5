@@ -14,7 +14,7 @@
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
-pub(super) const LATEST_SCHEMA_VERSION: i32 = 73;
+pub(super) const LATEST_SCHEMA_VERSION: i32 = 74;
 
 type StepFn = fn(&Connection) -> Result<()>;
 type VerifyFn = fn(&Connection) -> Result<bool>;
@@ -225,6 +225,12 @@ const MIGRATIONS: &[Migration] = &[
         version: 73,
         description: "TMDB movie and TV score credits cache",
         up: crate::tmdb::install_schema,
+        verify: Some(phase_seventy_three_schema_exists),
+    },
+    Migration {
+        version: 74,
+        description: "exclude soundtrack genre from automatic TMDB score matches",
+        up: crate::tmdb::purge_soundtrack_matches,
         verify: Some(phase_seventy_three_schema_exists),
     },
 ];

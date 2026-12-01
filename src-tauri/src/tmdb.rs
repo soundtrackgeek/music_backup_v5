@@ -42,7 +42,6 @@ pub const ELIGIBLE_SCORE_GENRES: &[&str] = &[
     "anime",
     "scores",
     "score",
-    "soundtrack",
 ];
 
 const SUFFIX_PHRASES: &[&str] = &[
@@ -402,6 +401,33 @@ pub(crate) fn install_schema(conn: &Connection) -> Result<()> {
         ",
     )
     .context("Could not create TMDB score credits tables")?;
+    Ok(())
+}
+
+pub(crate) fn purge_soundtrack_matches(conn: &Connection) -> Result<()> {
+    if !schema_exists(conn)? {
+        return Ok(());
+    }
+    conn.execute(
+        "DELETE FROM tmdb_score_credits
+         WHERE album_id IN (
+             SELECT m.album_id
+             FROM tmdb_score_matches m
+             INNER JOIN albums a ON a.id = m.album_id
+             WHERE m.manual_override = 0
+               AND lower(trim(COALESCE(a.genre_normalized, ''))) = 'soundtrack'
+         )",
+        [],
+    )?;
+    conn.execute(
+        "DELETE FROM tmdb_score_matches
+         WHERE manual_override = 0
+           AND album_id IN (
+               SELECT id FROM albums
+               WHERE lower(trim(COALESCE(genre_normalized, ''))) = 'soundtrack'
+           )",
+        [],
+    )?;
     Ok(())
 }
 
@@ -2960,6 +2986,7 @@ mod tests {
         assert!(is_eligible_score_genre(Some("tv")));
         assert!(is_eligible_score_genre(Some("sci-fi")));
         assert!(!is_eligible_score_genre(Some("video game")));
+        assert!(!is_eligible_score_genre(Some("soundtrack")));
         assert!(!is_eligible_score_genre(Some("rock")));
         assert!(!is_eligible_score_genre(None));
     }

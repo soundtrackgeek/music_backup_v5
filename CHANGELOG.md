@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.225.0] - 2026-12-01
+
+### Changed
+
+- Excluded the `soundtrack` genre from automatic TMDB score matching so only the 12 movie/TV score genres (`action`, `animation`, `comedy`, `documentary`, `drama`, `fantasy`, `horror`, `sci-fi`, `thriller`, `tv`, `western`, `anime`) are matched automatically.
+- Added database migration **v74** to automatically remove any non-manual TMDB matches previously saved for `soundtrack` albums while preserving all score matches.
+
 ## [0.224.0] - 2026-12-01
 
 ### Changed
