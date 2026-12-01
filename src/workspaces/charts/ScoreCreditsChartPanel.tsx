@@ -123,6 +123,8 @@ export function ScoreCreditsChartPanel({
   const [personSortBy, setPersonSortBy] = useState("albumCount");
   const [albumSortBy, setAlbumSortBy] = useState("albumScore");
   const [sortDirection, setSortDirection] = useState<"desc" | "asc">("desc");
+  const [drilldownSortBy, setDrilldownSortBy] = useState("albumScore");
+  const [drilldownSortDir, setDrilldownSortDir] = useState<"desc" | "asc">("desc");
 
   const [syncStatus, setSyncStatus] = useState<TmdbScoreSyncStatus | null>(null);
   const [activityJobs, setActivityJobs] = useState<ActivityJob[]>([]);
@@ -302,8 +304,8 @@ export function ScoreCreditsChartPanel({
       yearTo: Number.isFinite(parsedYearTo) ? parsedYearTo : null,
       completenessMin: completenessMin > 0 ? completenessMin : null,
       completenessMax: completenessMax < 100 ? completenessMax : null,
-      sortBy: "albumScore",
-      sortDirection: "desc",
+      sortBy: drilldownSortBy,
+      sortDirection: drilldownSortDir,
       limit: 200,
     })
       .then((res) => {
@@ -331,6 +333,8 @@ export function ScoreCreditsChartPanel({
     parsedYearTo,
     completenessMin,
     completenessMax,
+    drilldownSortBy,
+    drilldownSortDir,
     reloadTick,
   ]);
 
@@ -877,14 +881,47 @@ export function ScoreCreditsChartPanel({
                       : `${formatNumber(personAlbums.length)} matching score${personAlbums.length === 1 ? "" : "s"}`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="ghost-button compact"
-                  onClick={() => setSelectedPerson(null)}
-                >
-                  <X size={14} />
-                  <span>Close</span>
-                </button>
+                <div className="score-drilldown-controls">
+                  <select
+                    aria-label="Sort person scores by"
+                    value={drilldownSortBy}
+                    onChange={(e) => setDrilldownSortBy(e.target.value)}
+                  >
+                    {ALBUM_SORT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="secondary-button compact"
+                    aria-label="Toggle person scores sort direction"
+                    onClick={() =>
+                      setDrilldownSortDir((dir) =>
+                        dir === "desc" ? "asc" : "desc",
+                      )
+                    }
+                  >
+                    {drilldownSortDir === "desc" ? (
+                      <>
+                        <ArrowDown size={13} /> Desc
+                      </>
+                    ) : (
+                      <>
+                        <ArrowUp size={13} /> Asc
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-button compact"
+                    onClick={() => setSelectedPerson(null)}
+                  >
+                    <X size={14} />
+                    <span>Close</span>
+                  </button>
+                </div>
               </header>
 
               <div className="score-drilldown-list">
@@ -934,9 +971,18 @@ export function ScoreCreditsChartPanel({
                       {item.albumScore != null ? (
                         <strong>{item.albumScore.toFixed(2)}</strong>
                       ) : null}
-                      {item.effectiveAlbumRating != null ? (
-                        <small>{formatRating(item.effectiveAlbumRating)}</small>
-                      ) : null}
+                      <small>
+                        {[
+                          item.effectiveAlbumRating != null
+                            ? formatRating(item.effectiveAlbumRating)
+                            : null,
+                          item.lovedTracks > 0
+                            ? `♥ ${formatNumber(item.lovedTracks)}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
                     </div>
                   </button>
                 ))}

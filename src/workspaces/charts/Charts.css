@@ -785,9 +785,23 @@
 
 .score-drilldown-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.score-drilldown-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.score-drilldown-controls select {
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 
 .score-drilldown-header h3 {

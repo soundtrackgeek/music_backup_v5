@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.227.0] - 2026-12-01
+
+### Added
+
+- Added sorting controls (**Album score**, **Rating**, **Year**, **Loved tracks**, **Title**, plus **Asc / Desc**) and loved-track counts (`♥`) to the person drilldown list in **Charts → Score Credits**.
+
 ## [0.226.0] - 2026-12-01
 
 ### Added
