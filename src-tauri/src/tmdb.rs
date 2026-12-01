@@ -439,6 +439,37 @@ pub(crate) fn purge_soundtrack_matches(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn recheck_reissue_year_matches(conn: &Connection) -> Result<()> {
+    if !schema_exists(conn)? {
+        return Ok(());
+    }
+    conn.execute(
+        "DELETE FROM tmdb_score_credits
+         WHERE album_id IN (
+             SELECT m.album_id
+             FROM tmdb_score_matches m
+             INNER JOIN albums a ON a.id = m.album_id
+             WHERE m.manual_override = 0
+               AND a.release_year IS NOT NULL
+               AND a.year IS NOT NULL
+               AND a.release_year != a.year
+         )",
+        [],
+    )?;
+    conn.execute(
+        "DELETE FROM tmdb_score_matches
+         WHERE manual_override = 0
+           AND album_id IN (
+               SELECT id FROM albums
+               WHERE release_year IS NOT NULL
+                 AND year IS NOT NULL
+                 AND release_year != year
+           )",
+        [],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn schema_exists(conn: &Connection) -> Result<bool> {
     let matches_exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tmdb_score_matches')",
@@ -1718,7 +1749,7 @@ fn save_status_only(
 
 fn load_album_row(conn: &Connection, album_id: &str) -> Result<Option<EligibleAlbumRow>> {
     conn.query_row(
-        "SELECT id, COALESCE(album, ''), album_artist_display, canonical_genre, genre_normalized, COALESCE(release_year, year)
+        "SELECT id, COALESCE(album, ''), album_artist_display, canonical_genre, genre_normalized, year
          FROM albums
          WHERE id = ?1",
         params![album_id],
@@ -1980,7 +2011,7 @@ fn push_album_filter_clauses(
     if let Some(yf) = year_from {
         bound.push(Value::Integer(i64::from(yf)));
         clauses.push(format!(
-            "COALESCE(m.release_year, a.release_year, a.year) >= ?{}",
+            "COALESCE(m.release_year, a.year) >= ?{}",
             bound.len()
         ));
     }
@@ -1988,7 +2019,7 @@ fn push_album_filter_clauses(
     if let Some(yt) = year_to {
         bound.push(Value::Integer(i64::from(yt)));
         clauses.push(format!(
-            "COALESCE(m.release_year, a.release_year, a.year) <= ?{}",
+            "COALESCE(m.release_year, a.year) <= ?{}",
             bound.len()
         ));
     }
@@ -2401,7 +2432,7 @@ pub(crate) fn query_score_albums(
     let dir = if desc { "DESC" } else { "ASC" };
     let order_sql = match request.sort_by.as_deref().unwrap_or("albumScore") {
         "rating" => format!("a.effective_album_rating {dir} NULLS LAST, a.album_score DESC NULLS LAST"),
-        "year" => format!("COALESCE(m.release_year, a.release_year, a.year) {dir} NULLS LAST, a.album ASC"),
+        "year" => format!("COALESCE(m.release_year, a.year) {dir} NULLS LAST, a.album ASC"),
         "title" => format!("lower(COALESCE(m.tmdb_title, a.album, '')) {dir}"),
         "lovedTracks" => format!("a.loved_tracks {dir}, a.album_score DESC NULLS LAST"),
         _ => format!("a.album_score {dir} NULLS LAST, a.effective_album_rating DESC NULLS LAST"),
@@ -2425,7 +2456,7 @@ pub(crate) fn query_score_albums(
             COALESCE(a.album, ''),
             a.album_artist_display,
             a.canonical_genre,
-            COALESCE(a.release_year, a.year),
+            a.year,
             a.album_score,
             a.effective_album_rating,
             a.rating_completeness,
@@ -2695,7 +2726,7 @@ pub fn sync(app: &AppHandle, limit: u32, retry_unmatched: bool) -> Result<TmdbSc
             "m.album_id IS NULL"
         };
         let sql = format!(
-            "SELECT a.id, COALESCE(a.album, ''), a.album_artist_display, a.canonical_genre, a.genre_normalized, COALESCE(a.release_year, a.year)
+            "SELECT a.id, COALESCE(a.album, ''), a.album_artist_display, a.canonical_genre, a.genre_normalized, a.year
              FROM albums a
              LEFT JOIN tmdb_score_matches m ON m.album_id = a.id
              WHERE lower(trim(COALESCE(a.genre_normalized, ''))) IN ({in_list})

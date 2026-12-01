@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.227.2] - 2026-12-01
+
+### Fixed
+
+- Fixed TMDB movie/TV score matching and filtering to always use the album's **Year** (`albums.year`) instead of **Release Year** (`albums.release_year`, which is often a reissue or expanded edition year).
+- Added database migration **v75** to automatically reset non-manual TMDB matches for albums whose `release_year` differs from `year` so they re-match cleanly on the next sync while preserving all other matches.
+
 ## [0.227.1] - 2026-12-01
 
 ### Fixed
