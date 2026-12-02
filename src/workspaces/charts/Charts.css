@@ -673,6 +673,45 @@
   color: #f3c978;
 }
 
+.score-dedupe-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid #d7e2de;
+  background: var(--palette-white, #ffffff);
+  color: #3a4a45;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.score-dedupe-checkbox input {
+  margin: 0;
+  accent-color: #0f766e;
+}
+
+.score-dedupe-checkbox.active {
+  border-color: #0f766e;
+  background: rgba(15, 118, 110, 0.12);
+  color: #0b625c;
+}
+
+:root[data-theme="dark"] .score-dedupe-checkbox {
+  border-color: rgba(152, 189, 178, 0.25);
+  background: rgba(24, 38, 34, 0.9);
+  color: #cfe0da;
+}
+
+:root[data-theme="dark"] .score-dedupe-checkbox.active {
+  border-color: #3db39e;
+  background: rgba(61, 179, 158, 0.16);
+  color: #8be0d0;
+}
+
 .score-credits-sync-bar {
   display: flex;
   flex-wrap: wrap;

@@ -234,6 +234,7 @@ pub struct TmdbPersonChartRequest {
     pub role_group: Option<String>,
     pub media_type: Option<String>,
     pub based_on_book_only: Option<bool>,
+    pub deduplicate_by_title: Option<bool>,
     pub search: Option<String>,
     pub composer: Option<String>,
     pub genre: Option<String>,
@@ -284,6 +285,7 @@ pub struct TmdbScoreAlbumsRequest {
     pub role_group: Option<String>,
     pub media_type: Option<String>,
     pub based_on_book_only: Option<bool>,
+    pub deduplicate_by_title: Option<bool>,
     pub search: Option<String>,
     pub composer: Option<String>,
     pub genre: Option<String>,
@@ -2107,7 +2109,8 @@ pub(crate) fn query_person_chart(
             a.effective_album_rating,
             a.loved_tracks,
             a.total_tracks,
-            (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id AND t.normalized_rating = 100)
+            (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id AND t.normalized_rating = 100),
+            COALESCE(m.tmdb_id, 0)
          FROM tmdb_score_credits c
          INNER JOIN tmdb_score_matches m ON m.album_id = c.album_id
          INNER JOIN albums a ON a.id = m.album_id
@@ -2153,9 +2156,11 @@ pub(crate) fn query_person_chart(
             row.get::<_, i64>(12)?,
             row.get::<_, i64>(13)?,
             row.get::<_, i64>(14)?,
+            row.get::<_, i64>(15)?,
         ))
     })?;
 
+    let deduplicate = request.deduplicate_by_title.unwrap_or(false);
     let mut people: HashMap<i64, PersonAcc> = HashMap::new();
     for row in rows {
         let (
@@ -2174,6 +2179,7 @@ pub(crate) fn query_person_chart(
             loved_tracks,
             total_tracks,
             five_star_tracks,
+            tmdb_id,
         ) = row?;
 
         let acc = people.entry(person_id).or_insert_with(|| PersonAcc {
@@ -2201,17 +2207,43 @@ pub(crate) fn query_person_chart(
             other => other.to_owned(),
         };
         acc.roles.insert(role_label);
-        acc.albums.entry(album_id).or_insert(AlbumContrib {
+        let media_type_str = media_type.unwrap_or_else(|| "movie".to_owned());
+        let group_key = if deduplicate && tmdb_id > 0 {
+            format!("{media_type_str}:{tmdb_id}")
+        } else {
+            album_id
+        };
+        let contrib = AlbumContrib {
             title,
             composer,
-            media_type: media_type.unwrap_or_else(|| "movie".to_owned()),
+            media_type: media_type_str,
             based_on_book,
             album_score,
             rating,
             loved_tracks,
             five_star_tracks,
             total_tracks,
-        });
+        };
+        match acc.albums.get_mut(&group_key) {
+            Some(existing) => {
+                // Keep the highest-scoring (then highest-rated) representative album for this title.
+                let better = (
+                    contrib.album_score.unwrap_or(-1.0),
+                    contrib.rating.unwrap_or(-1),
+                    contrib.loved_tracks,
+                ) > (
+                    existing.album_score.unwrap_or(-1.0),
+                    existing.rating.unwrap_or(-1),
+                    existing.loved_tracks,
+                );
+                if better {
+                    *existing = contrib;
+                }
+            }
+            None => {
+                acc.albums.insert(group_key, contrib);
+            }
+        }
     }
 
     let mut result_rows: Vec<TmdbPersonChartRow> = people
@@ -2439,7 +2471,8 @@ pub(crate) fn query_score_albums(
     };
 
     let limit = request.limit.unwrap_or(200).clamp(1, 1000) as i64;
-    let total_count: i64 = conn.query_row(
+    let deduplicate = request.deduplicate_by_title.unwrap_or(false);
+    let mut total_count: i64 = conn.query_row(
         &format!(
             "SELECT COUNT(*) FROM tmdb_score_matches m INNER JOIN albums a ON a.id = m.album_id WHERE {where_sql}"
         ),
@@ -2447,34 +2480,60 @@ pub(crate) fn query_score_albums(
         |row| row.get(0),
     )?;
 
-    bound.push(Value::Integer(limit));
-    let limit_param = bound.len();
-
-    let sql = format!(
-        "SELECT
-            a.id,
-            COALESCE(a.album, ''),
-            a.album_artist_display,
-            a.canonical_genre,
-            a.year,
-            a.album_score,
-            a.effective_album_rating,
-            a.rating_completeness,
-            a.total_tracks,
-            a.loved_tracks,
-            COALESCE(m.media_type, 'movie'),
-            COALESCE(m.tmdb_id, 0),
-            COALESCE(m.tmdb_title, a.album, ''),
-            m.release_year,
-            m.poster_path,
-            m.based_on_book,
-            m.composer_matched
-         FROM tmdb_score_matches m
-         INNER JOIN albums a ON a.id = m.album_id
-         WHERE {where_sql}
-         ORDER BY {order_sql}
-         LIMIT ?{limit_param}"
-    );
+    let sql = if deduplicate {
+        format!(
+            "SELECT
+                a.id,
+                COALESCE(a.album, ''),
+                a.album_artist_display,
+                a.canonical_genre,
+                a.year,
+                a.album_score,
+                a.effective_album_rating,
+                a.rating_completeness,
+                a.total_tracks,
+                a.loved_tracks,
+                COALESCE(m.media_type, 'movie'),
+                COALESCE(m.tmdb_id, 0),
+                COALESCE(m.tmdb_title, a.album, ''),
+                m.release_year,
+                m.poster_path,
+                m.based_on_book,
+                m.composer_matched
+             FROM tmdb_score_matches m
+             INNER JOIN albums a ON a.id = m.album_id
+             WHERE {where_sql}
+             ORDER BY {order_sql}"
+        )
+    } else {
+        bound.push(Value::Integer(limit));
+        let limit_param = bound.len();
+        format!(
+            "SELECT
+                a.id,
+                COALESCE(a.album, ''),
+                a.album_artist_display,
+                a.canonical_genre,
+                a.year,
+                a.album_score,
+                a.effective_album_rating,
+                a.rating_completeness,
+                a.total_tracks,
+                a.loved_tracks,
+                COALESCE(m.media_type, 'movie'),
+                COALESCE(m.tmdb_id, 0),
+                COALESCE(m.tmdb_title, a.album, ''),
+                m.release_year,
+                m.poster_path,
+                m.based_on_book,
+                m.composer_matched
+             FROM tmdb_score_matches m
+             INNER JOIN albums a ON a.id = m.album_id
+             WHERE {where_sql}
+             ORDER BY {order_sql}
+             LIMIT ?{limit_param}"
+        )
+    };
 
     let mut stmt = conn.prepare(&sql)?;
     let mut rows: Vec<TmdbScoreAlbumRow> = stmt
@@ -2504,6 +2563,42 @@ pub(crate) fn query_score_albums(
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    if deduplicate {
+        let mut best_index: HashMap<(String, i64), usize> = HashMap::new();
+        let mut deduped: Vec<TmdbScoreAlbumRow> = Vec::new();
+        for row in rows {
+            if row.tmdb_id <= 0 {
+                deduped.push(row);
+                continue;
+            }
+            let key = (row.media_type.clone(), row.tmdb_id);
+            match best_index.get(&key).copied() {
+                Some(idx) => {
+                    let existing = &deduped[idx];
+                    let better = (
+                        row.album_score.unwrap_or(-1.0),
+                        row.effective_album_rating.unwrap_or(-1),
+                        row.loved_tracks,
+                    ) > (
+                        existing.album_score.unwrap_or(-1.0),
+                        existing.effective_album_rating.unwrap_or(-1),
+                        existing.loved_tracks,
+                    );
+                    if better {
+                        deduped[idx] = row;
+                    }
+                }
+                None => {
+                    best_index.insert(key, deduped.len());
+                    deduped.push(row);
+                }
+            }
+        }
+        total_count = deduped.len() as i64;
+        deduped.truncate(limit as usize);
+        rows = deduped;
+    }
 
     if !rows.is_empty() {
         let mut credit_stmt = conn.prepare(
@@ -3240,6 +3335,7 @@ mod tests {
                 role_group: Some("actor".to_owned()),
                 media_type: None,
                 based_on_book_only: None,
+                deduplicate_by_title: None,
                 search: Some("Stallone".to_owned()),
                 composer: None,
                 genre: None,
@@ -3268,6 +3364,7 @@ mod tests {
                 role_group: Some("actor".to_owned()),
                 media_type: None,
                 based_on_book_only: None,
+                deduplicate_by_title: None,
                 search: Some("Stallone".to_owned()),
                 composer: None,
                 genre: None,
@@ -3295,6 +3392,7 @@ mod tests {
                 role_group: Some("actor".to_owned()),
                 media_type: None,
                 based_on_book_only: Some(true),
+                deduplicate_by_title: None,
                 search: None,
                 composer: None,
                 genre: None,

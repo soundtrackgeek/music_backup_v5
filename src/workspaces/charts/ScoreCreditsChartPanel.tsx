@@ -111,6 +111,7 @@ export function ScoreCreditsChartPanel({
   const [roleGroup, setRoleGroup] = useState<string>("all");
   const [mediaType, setMediaType] = useState<"all" | "movie" | "tv">("all");
   const [basedOnBookOnly, setBasedOnBookOnly] = useState(false);
+  const [deduplicateByTitle, setDeduplicateByTitle] = useState(false);
   const [search, setSearch] = useState("");
   const [composer, setComposer] = useState("");
   const [genres, setGenres] = useState<string[]>([]);
@@ -190,6 +191,7 @@ export function ScoreCreditsChartPanel({
           roleGroup,
           mediaType: mediaType === "all" ? null : mediaType,
           basedOnBookOnly,
+          deduplicateByTitle,
           search: search.trim() || null,
           composer: composer.trim() || null,
           genre: null,
@@ -225,6 +227,7 @@ export function ScoreCreditsChartPanel({
           roleGroup,
           mediaType: mediaType === "all" ? null : mediaType,
           basedOnBookOnly,
+          deduplicateByTitle,
           search: search.trim() || null,
           composer: composer.trim() || null,
           genre: null,
@@ -265,6 +268,7 @@ export function ScoreCreditsChartPanel({
     roleGroup,
     mediaType,
     basedOnBookOnly,
+    deduplicateByTitle,
     search,
     composer,
     genres,
@@ -295,6 +299,7 @@ export function ScoreCreditsChartPanel({
       roleGroup,
       mediaType: mediaType === "all" ? null : mediaType,
       basedOnBookOnly,
+      deduplicateByTitle,
       search: null,
       composer: composer.trim() || null,
       genre: null,
@@ -326,6 +331,7 @@ export function ScoreCreditsChartPanel({
     roleGroup,
     mediaType,
     basedOnBookOnly,
+    deduplicateByTitle,
     composer,
     genres,
     excludedGenres,
@@ -626,6 +632,18 @@ export function ScoreCreditsChartPanel({
             <span>Based on a book</span>
           </button>
 
+          <label
+            className={`score-dedupe-checkbox${deduplicateByTitle ? " active" : ""}`}
+            title="Count each movie or TV series once (collapses multiple seasons, episode albums, and expanded editions into the highest-scoring album)"
+          >
+            <input
+              type="checkbox"
+              checked={deduplicateByTitle}
+              onChange={(e) => setDeduplicateByTitle(e.target.checked)}
+            />
+            <span>One credit per movie/TV show</span>
+          </label>
+
           {genres.length > 0 ||
           excludedGenres.length > 0 ||
           yearFrom !== "" ||
@@ -633,6 +651,7 @@ export function ScoreCreditsChartPanel({
           composer !== "" ||
           mediaType !== "all" ||
           basedOnBookOnly ||
+          deduplicateByTitle ||
           completenessMin > 0 ||
           completenessMax < 100 ||
           minAlbums !== "1" ? (
@@ -647,6 +666,7 @@ export function ScoreCreditsChartPanel({
                 setComposer("");
                 setMediaType("all");
                 setBasedOnBookOnly(false);
+                setDeduplicateByTitle(false);
                 setCompletenessMin(0);
                 setCompletenessMax(100);
                 setMinAlbums("1");

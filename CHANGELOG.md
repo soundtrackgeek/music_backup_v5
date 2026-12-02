@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.228.0] - 2026-12-02
+
+### Added
+
+- Added an optional **One credit per movie/TV show** checkbox (unchecked by default) in **Charts → Score Credits**. When enabled, multiple seasons, episode albums, or expanded editions matched to the same TMDB movie or TV series collapse into a single credit (represented by the highest-scoring album) across People Charts, Matched Scores, and person drilldowns.
+
 ## [0.227.2] - 2026-12-01
 
 ### Fixed
