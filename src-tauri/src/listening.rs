@@ -730,6 +730,34 @@ pub(crate) fn list(
              FROM artist_plays
              GROUP BY artist ORDER BY 8 DESC, 9 DESC LIMIT ?2"
         ),
+        "topGenres" => format!(
+            "{played}, genre_plays AS (
+                SELECT COALESCE(
+                           NULLIF(TRIM(LOWER(t.genre_normalized)), ''),
+                           NULLIF(TRIM(LOWER(t.canonical_genre)), ''),
+                           NULLIF(TRIM(LOWER(t.genre)), ''),
+                           NULLIF(TRIM(LOWER(a.genre_normalized)), ''),
+                           NULLIF(TRIM(LOWER(a.canonical_genre)), ''),
+                           'unknown'
+                       ) AS genre_key,
+                       COALESCE(
+                           NULLIF(TRIM(t.canonical_genre), ''),
+                           NULLIF(TRIM(t.genre), ''),
+                           NULLIF(TRIM(a.canonical_genre), ''),
+                           'Unknown'
+                       ) AS genre_name,
+                       played.plays, played.last_played
+                FROM played
+                JOIN tracks t ON t.id = played.track_id
+                LEFT JOIN albums a ON a.id = t.album_id
+             )
+             SELECT genre_key, MIN(genre_name), '', NULL, NULL, NULL, NULL,
+                    SUM(plays), MAX(last_played), NULL
+             FROM genre_plays
+             GROUP BY genre_key
+             ORDER BY 8 DESC, 9 DESC, LOWER(MIN(genre_name)) ASC
+             LIMIT ?2"
+        ),
         "recent" => format!(
             "SELECT CAST(p.id AS TEXT), p.title, p.artist, p.album, t.album_id, t.id,
                     t.normalized_rating, 1, p.played_at, p.source
@@ -787,7 +815,9 @@ pub(crate) fn list(
         stmt.query_map(params![since, limit], row_from_sql)?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
-    profiles.attach_rows(conn, &mut rows)?;
+    if request.list != "topGenres" {
+        profiles.attach_rows(conn, &mut rows)?;
+    }
     Ok(rows)
 }
 

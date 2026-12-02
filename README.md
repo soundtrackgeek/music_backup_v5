@@ -545,7 +545,7 @@ History coverage is shown on the page. First-recorded introductions include the 
 
 ## Listening history
 
-**Statistics → Listening** imports what you actually play and matches it to library tracks. Plays are read-only copies; Music Library never scrobbles or edits a provider account.
+**Settings → Providers → Listening sources** imports what you actually play and matches it to library tracks, while **Statistics → Listening** displays listening summaries and ranked insights. Plays are read-only copies; Music Library never scrobbles or edits a provider account.
 
 - **Last.fm:** enter your Last.fm user name. History is read with `user.getRecentTracks` using the API key saved in **Settings → Providers → Last.fm metadata**.
 - **ListenBrainz:** enter your user name and, if your listens are private, an optional user token. The token is kept in the system keychain and is never stored in SQLite.
@@ -559,7 +559,7 @@ The Listening tab shows total and matched plays, plays per month, and these list
 
 | List | Shows |
 | --- | --- |
-| Most played, Top albums, Top artists | Ranked by plays for all time or the last 30, 90, or 365 days. Top artists use each track's Artist, not its Album Artist |
+| Most played, Top albums, Top artists, Top genres | Ranked by plays for all time or the last 30, 90, or 365 days. Top artists use each track's Artist, not its Album Artist |
 | Recent plays | Every imported play with its source |
 | Rediscover | 5★ tracks last played more than three years ago |
 | Unplayed 5★ | 5★ tracks with no play in the imported history |

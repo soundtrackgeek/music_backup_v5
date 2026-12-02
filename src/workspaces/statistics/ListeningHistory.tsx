@@ -1,17 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Clock3, Headphones, Library, ListMusic, RefreshCw, Save, Trash2 } from "lucide-react";
+import { Clock3, Headphones, Library, ListMusic } from "lucide-react";
 import { Metric } from "../../components/catalog/CatalogValues";
 import {
-  clearListeningSource,
-  configureListeningSource,
   getListeningList,
   getListeningOverview,
-  syncListeningSource,
   type ListeningList,
   type ListeningOverview,
   type ListeningRow,
-  type ListeningSource,
-  type ListeningSourceStatus,
 } from "../../backend/listening";
 import { formatNumber, formatPercent, formatTrackRating } from "../../app/display";
 import "./ListeningHistory.css";
@@ -20,6 +15,7 @@ const LISTS: { id: ListeningList; label: string; description: string; periodic: 
   { id: "topTracks", label: "Most played", description: "Library tracks with the most plays.", periodic: true },
   { id: "topAlbums", label: "Top albums", description: "Albums ranked by plays across their tracks.", periodic: true },
   { id: "topArtists", label: "Top artists", description: "Performing artists ranked by plays, with same-name profiles kept separate.", periodic: true },
+  { id: "topGenres", label: "Top genres", description: "Catalog genres ranked by plays across matched tracks.", periodic: true },
   { id: "recent", label: "Recent plays", description: "Every imported play, newest first.", periodic: true },
   { id: "rediscover", label: "Rediscover", description: "5★ tracks you have not played in three years.", periodic: false },
   { id: "neverPlayedFavorites", label: "Unplayed 5★", description: "5★ tracks with no play in your imported history.", periodic: false },
@@ -50,7 +46,6 @@ export function ListeningHistory({ onOpenAlbum, onOpenArtist }: { onOpenAlbum: (
   const [rows, setRows] = useState<ListeningRow[]>([]);
   const [loadingRows, setLoadingRows] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
   const request = useRef(0);
 
   const loadOverview = useCallback(async () => {
@@ -82,23 +77,12 @@ export function ListeningHistory({ onOpenAlbum, onOpenArtist }: { onOpenAlbum: (
     void loadRows();
   }, [loadRows]);
 
-  async function afterSourceChange(action: () => Promise<string | null>) {
-    setError(null);
-    setMessage(null);
-    try {
-      setMessage(await action());
-      await Promise.all([loadOverview(), loadRows()]);
-    } catch (actionError) {
-      setError(errorText(actionError));
-      void loadOverview();
-    }
-  }
-
   const selected = LISTS.find((entry) => entry.id === list) ?? LISTS[0];
   const matchedShare = overview && overview.totalPlays > 0 ? overview.matchedPlays / overview.totalPlays : null;
   const peakMonth = Math.max(1, ...(overview?.months.map((month) => month.plays) ?? [1]));
   const isAlbumList = list === "topAlbums" || list === "leastPlayedAlbums";
   const isArtistList = list === "topArtists";
+  const isGenreList = list === "topGenres";
 
   return (
     <div className="listening-history">
@@ -115,41 +99,6 @@ export function ListeningHistory({ onOpenAlbum, onOpenArtist }: { onOpenAlbum: (
       </section>
 
       {error ? <p className="error-message" role="alert">{error}</p> : null}
-      {message ? <p className="listening-message" role="status">{message}</p> : null}
-
-      <section className="stats-panel listening-sources" aria-label="Listening sources">
-        <div className="panel-heading compact">
-          <div>
-            <h2>Sources</h2>
-            <p>
-              Plays are matched using file, album and artist evidence. Reports from two sources within ten minutes
-              count once when their evidence agrees; ambiguous artists remain unresolved.
-            </p>
-          </div>
-          <Headphones size={18} />
-        </div>
-        <div className="listening-source-grid">
-          {overview?.sources.map((source) => (
-            <ListeningSourceCard
-              key={source.source}
-              source={source}
-              onSave={(username, token, clearToken) =>
-                afterSourceChange(async () => {
-                  setOverview(await configureListeningSource({ source: source.source, username, token, clearToken }));
-                  return `${source.label} account saved.`;
-                })
-              }
-              onSync={() => afterSourceChange(async () => (await syncListeningSource(source.source)).message)}
-              onClear={() =>
-                afterSourceChange(async () => {
-                  setOverview(await clearListeningSource(source.source));
-                  return `${source.label} plays removed.`;
-                })
-              }
-            />
-          ))}
-        </div>
-      </section>
 
       {overview && overview.months.length > 0 ? (
         <section className="stats-panel" aria-label="Plays per month">
@@ -203,7 +152,7 @@ export function ListeningHistory({ onOpenAlbum, onOpenArtist }: { onOpenAlbum: (
         {loadingRows && rows.length === 0 ? <p>Loading…</p> : null}
         {!loadingRows && rows.length === 0 ? (
           <p className="listening-empty">
-            {overview?.totalPlays ? "Nothing to show for this list yet." : "Add a source above and sync to import your plays."}
+            {overview?.totalPlays ? "Nothing to show for this list yet." : "Configure a listening source in Settings › Providers and sync to import your plays."}
           </p>
         ) : null}
         {rows.length > 0 ? (
@@ -211,10 +160,10 @@ export function ListeningHistory({ onOpenAlbum, onOpenArtist }: { onOpenAlbum: (
             <thead>
               <tr>
                 <th scope="col">#</th>
-                <th scope="col">{isAlbumList ? "Album" : isArtistList ? "Artist" : "Title"}</th>
-                {isArtistList ? null : <th scope="col">Artist</th>}
-                {isAlbumList || isArtistList ? null : <th scope="col">Album</th>}
-                {isArtistList ? null : <th scope="col">Rating</th>}
+                <th scope="col">{isAlbumList ? "Album" : isArtistList ? "Artist" : isGenreList ? "Genre" : "Title"}</th>
+                {isArtistList || isGenreList ? null : <th scope="col">Artist</th>}
+                {isAlbumList || isArtistList || isGenreList ? null : <th scope="col">Album</th>}
+                {isArtistList || isGenreList ? null : <th scope="col">Rating</th>}
                 <th scope="col">{list === "recent" ? "Source" : "Plays"}</th>
                 <th scope="col">{list === "recent" ? "Played" : "Last played"}</th>
               </tr>
@@ -224,8 +173,8 @@ export function ListeningHistory({ onOpenAlbum, onOpenArtist }: { onOpenAlbum: (
                 <tr key={row.key}>
                   <td>{index + 1}</td>
                   <td>{isArtistList ? <ListeningArtist row={row} onOpen={onOpenArtist} /> : row.title}</td>
-                  {isArtistList ? null : <td><ListeningArtist row={row} onOpen={onOpenArtist} /></td>}
-                  {isAlbumList || isArtistList ? null : (
+                  {isArtistList || isGenreList ? null : <td><ListeningArtist row={row} onOpen={onOpenArtist} /></td>}
+                  {isAlbumList || isArtistList || isGenreList ? null : (
                     <td>
                       {row.albumId ? (
                         <button type="button" className="listening-link" onClick={() => onOpenAlbum(row.albumId!)}>
@@ -236,7 +185,7 @@ export function ListeningHistory({ onOpenAlbum, onOpenArtist }: { onOpenAlbum: (
                       )}
                     </td>
                   )}
-                  {isArtistList ? null : (
+                  {isArtistList || isGenreList ? null : (
                     <td>
                       {isAlbumList && row.albumId ? (
                         <button
@@ -271,126 +220,4 @@ function ListeningArtist({ row, onOpen }: { row: ListeningRow; onOpen?: (id: str
     {row.artistId && onOpen ? <button type="button" className="listening-link" aria-label={`Open artist ${row.artist}${row.artistDisambiguation ? ` (${row.artistDisambiguation})` : ""}`} onClick={() => onOpen(row.artistId!, row.artist)}>{row.artist}</button> : row.artist}
     {row.artistDisambiguation ? <small>{row.artistDisambiguation}</small> : null}
   </span>;
-}
-
-function ListeningSourceCard({
-  source,
-  onSave,
-  onSync,
-  onClear,
-}: {
-  source: ListeningSourceStatus;
-  onSave: (username: string, token: string | null, clearToken: boolean) => Promise<void>;
-  onSync: () => Promise<void>;
-  onClear: () => Promise<void>;
-}) {
-  const [username, setUsername] = useState(source.username);
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState<"save" | "sync" | "clear" | null>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
-  useEffect(() => setUsername(source.username), [source.username]);
-
-  async function run(action: "save" | "sync" | "clear", task: () => Promise<void>) {
-    setBusy(action);
-    setConfirmClear(false);
-    try {
-      await task();
-      if (action === "save") setToken("");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const isAurora = source.source === "aurora";
-  const usernameChanged = username.trim() !== source.username;
-  return (
-    <article className="listening-source" aria-label={`${source.label} listening source`}>
-      <header>
-        <strong>{source.label}</strong>
-        <span>
-          {formatNumber(source.plays)} plays
-          {source.lastSyncedAt ? ` · updated ${new Date(source.lastSyncedAt).toLocaleString()}` : ""}
-        </span>
-      </header>
-      {isAurora ? (
-        <p>Aurora sends plays to Music Library through the bridge. No account is needed.</p>
-      ) : (
-        <>
-          <label className="criterion">
-            <span>User name</span>
-            <input
-              aria-label={`${source.label} user name`}
-              value={username}
-              spellCheck={false}
-              disabled={busy !== null}
-              onChange={(event) => setUsername(event.target.value)}
-            />
-          </label>
-          {source.source === "listenbrainz" ? (
-            <label className="criterion">
-              <span>User token (optional)</span>
-              <input
-                type="password"
-                aria-label="ListenBrainz user token"
-                autoComplete="new-password"
-                value={token}
-                placeholder={source.tokenConfigured ? "Stored in the system keychain" : "Only needed for private listens"}
-                disabled={busy !== null}
-                onChange={(event) => setToken(event.target.value)}
-              />
-            </label>
-          ) : (
-            <p className="listening-note">Uses the Last.fm API key from Settings › Providers.</p>
-          )}
-        </>
-      )}
-      {source.lastError ? <p className="error-message">{source.lastError}</p> : null}
-      <div className="listening-source-actions">
-        {isAurora ? null : (
-          <>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={busy !== null || (!usernameChanged && !token.trim())}
-              onClick={() => void run("save", () => onSave(username, token.trim() || null, false))}
-            >
-              <Save size={16} />
-              <span>{busy === "save" ? "Saving" : "Save"}</span>
-            </button>
-            <button
-              type="button"
-              className="primary-button"
-              disabled={busy !== null || !source.username || usernameChanged}
-              onClick={() => void run("sync", onSync)}
-            >
-              <RefreshCw size={16} />
-              <span>{busy === "sync" ? "Syncing" : source.newestPlayedAt ? "Sync new plays" : "Import history"}</span>
-            </button>
-          </>
-        )}
-        {source.source === "listenbrainz" && source.tokenConfigured ? (
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={busy !== null}
-            onClick={() => void run("save", () => onSave(source.username, null, true))}
-          >
-            <span>Forget token</span>
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={busy !== null || source.plays === 0}
-          aria-label={confirmClear ? `Confirm removing ${formatNumber(source.plays)} ${source.label} plays` : undefined}
-          onClick={() => (confirmClear ? void run("clear", onClear) : setConfirmClear(true))}
-        >
-          <Trash2 size={16} />
-          <span>
-            {busy === "clear" ? "Removing" : confirmClear ? `Remove ${formatNumber(source.plays)} plays?` : "Remove plays"}
-          </span>
-        </button>
-      </div>
-    </article>
-  );
 }

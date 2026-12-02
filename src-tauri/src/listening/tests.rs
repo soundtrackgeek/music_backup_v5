@@ -710,3 +710,59 @@ fn top_artists_use_the_track_artist_instead_of_album_artist() {
     let artists = list(&conn, &request("topArtists"), NOW).expect("top artists");
     assert_eq!(titles(&artists), vec![("Kate Bush", 2), ("Sigur Rós", 1)]);
 }
+
+#[test]
+fn top_genres_rank_matched_plays_and_respect_period() {
+    let conn = seeded();
+    conn.execute(
+        "UPDATE tracks SET canonical_genre = 'Art Pop', genre_normalized = 'art pop' WHERE id IN (1, 2)",
+        [],
+    )
+    .expect("set track genre");
+    conn.execute(
+        "UPDATE albums SET canonical_genre = 'Post-Rock', genre_normalized = 'post-rock' WHERE id = 'sigur'",
+        [],
+    )
+    .expect("set album fallback genre");
+
+    insert_plays(
+        &conn,
+        "aurora",
+        &[
+            play("Kate Bush", "Running Up That Hill", None, NOW - 2 * DAY),
+            play("Kate Bush", "Cloudbusting", None, NOW - 40 * DAY),
+            play("Sigur Rós", "Svefn-g-englar", None, NOW - DAY),
+            PlayInput {
+                file_path: Some("D:/Music/VA/Best/07.mp3".into()),
+                ..play(
+                    "Various Artists",
+                    "Running Up That Hill",
+                    Some("Best of the 80s"),
+                    NOW - 3 * DAY,
+                )
+            },
+        ],
+    )
+    .expect("insert plays");
+    refresh_links(&conn).expect("refresh links");
+
+    let all_time = list(&conn, &request("topGenres"), NOW).expect("top genres all time");
+    assert_eq!(
+        titles(&all_time),
+        vec![("Art Pop", 2), ("Post-Rock", 1), ("Unknown", 1)]
+    );
+
+    let last_30 = list(
+        &conn,
+        &ListeningListRequest {
+            period_days: Some(30),
+            ..request("topGenres")
+        },
+        NOW,
+    )
+    .expect("top genres 30d");
+    assert_eq!(
+        titles(&last_30),
+        vec![("Post-Rock", 1), ("Art Pop", 1), ("Unknown", 1)]
+    );
+}

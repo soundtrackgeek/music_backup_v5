@@ -1,22 +1,16 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ListeningHistory } from "./ListeningHistory";
 import {
-  clearListeningSource,
-  configureListeningSource,
   getListeningList,
   getListeningOverview,
-  syncListeningSource,
   type ListeningOverview,
   type ListeningRow,
 } from "../../backend/listening";
 
 vi.mock("../../backend/listening", () => ({
-  clearListeningSource: vi.fn(),
-  configureListeningSource: vi.fn(),
   getListeningList: vi.fn(),
   getListeningOverview: vi.fn(),
-  syncListeningSource: vi.fn(),
 }));
 
 const source = (id: "lastfm" | "listenbrainz" | "aurora", label: string, username = "", plays = 0) => ({
@@ -56,6 +50,25 @@ it("labels separate same-name profiles and opens the selected ID", async () => {
   expect(screen.queryByRole("button", { name: /Open artist The Kids/ })).not.toBeInTheDocument();
 });
 
+it("lists top genres next to top artists without artist or album columns", async () => {
+  vi.mocked(getListeningList).mockResolvedValue([
+    { ...row, key: "art pop", title: "Art Pop", artist: "", artistId: null, album: null, albumId: null, trackId: null, rating: null, plays: 84 },
+    { ...row, key: "post-rock", title: "Post-Rock", artist: "", artistId: null, album: null, albumId: null, trackId: null, rating: null, plays: 21 },
+  ]);
+  render(<ListeningHistory onOpenAlbum={vi.fn()} />);
+  const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
+  expect(tabs.indexOf("Top genres")).toBe(tabs.indexOf("Top artists") + 1);
+
+  fireEvent.click(screen.getByRole("tab", { name: "Top genres" }));
+  await waitFor(() => expect(getListeningList).toHaveBeenLastCalledWith("topGenres", null, 100));
+  expect(await screen.findByText("Art Pop")).toBeVisible();
+  expect(screen.getByRole("columnheader", { name: "Genre" })).toBeVisible();
+  expect(screen.queryByRole("columnheader", { name: "Artist" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("columnheader", { name: "Album" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("columnheader", { name: "Rating" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Listening sources" })).not.toBeInTheDocument();
+});
+
 it("summarizes plays, lists top tracks, and opens albums", async () => {
   const open = vi.fn();
   render(<ListeningHistory onOpenAlbum={open} />);
@@ -72,54 +85,4 @@ it("summarizes plays, lists top tracks, and opens albums", async () => {
   fireEvent.click(screen.getByRole("tab", { name: "Rediscover" }));
   await waitFor(() => expect(getListeningList).toHaveBeenLastCalledWith("rediscover", null, 100));
   expect(screen.queryByLabelText("Listening period")).not.toBeInTheDocument();
-});
-
-it("saves an account before syncing and reports the sync summary", async () => {
-  const saved = {
-    ...overview,
-    sources: [overview.sources[0], source("listenbrainz", "ListenBrainz", "brainz"), overview.sources[2]],
-  };
-  vi.mocked(configureListeningSource).mockImplementation(async () => {
-    vi.mocked(getListeningOverview).mockResolvedValue(saved);
-    return saved;
-  });
-  vi.mocked(syncListeningSource).mockResolvedValue({
-    source: "listenbrainz", fetched: 10, inserted: 8, duplicates: 2, totalPlays: 128, matchedPlays: 96,
-    message: "ListenBrainz: 8 new plays, 2 already known.",
-  });
-  render(<ListeningHistory onOpenAlbum={vi.fn()} />);
-  await screen.findByLabelText("ListenBrainz user name");
-  const card = () => screen.getByRole("article", { name: "ListenBrainz listening source" });
-  const syncButton = () => card().querySelector<HTMLButtonElement>(".primary-button")!;
-  const saveButton = () => within(card()).getByRole("button", { name: "Save" });
-  // A slow runner can re-render the card after the first edit, so type until Save is enabled.
-  await waitFor(() => {
-    fireEvent.change(screen.getByLabelText("ListenBrainz user name"), { target: { value: "brainz" } });
-    expect(saveButton()).toBeEnabled();
-  });
-  expect(syncButton()).toBeDisabled();
-  fireEvent.click(saveButton());
-  await waitFor(() =>
-    expect(configureListeningSource).toHaveBeenCalledWith({ source: "listenbrainz", username: "brainz", token: null, clearToken: false }),
-  );
-  await waitFor(() => expect(syncButton()).toBeEnabled());
-  fireEvent.click(syncButton());
-  expect(await screen.findByRole("status")).toHaveTextContent("8 new plays");
-  expect(syncListeningSource).toHaveBeenCalledWith("listenbrainz");
-});
-
-it("asks for confirmation before removing a source's plays", async () => {
-  vi.mocked(clearListeningSource).mockResolvedValue({ ...overview, totalPlays: 0 });
-  render(<ListeningHistory onOpenAlbum={vi.fn()} />);
-  fireEvent.click((await screen.findAllByRole("button", { name: "Remove plays" }))[0]);
-  expect(clearListeningSource).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Confirm removing 120 Last.fm plays" }));
-  await waitFor(() => expect(clearListeningSource).toHaveBeenCalledWith("lastfm"));
-});
-
-it("shows provider failures", async () => {
-  vi.mocked(syncListeningSource).mockRejectedValue(new Error("Last.fm error 6: User not found"));
-  render(<ListeningHistory onOpenAlbum={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Sync new plays" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("User not found");
 });

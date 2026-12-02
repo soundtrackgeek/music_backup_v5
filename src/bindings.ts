@@ -3310,7 +3310,7 @@ export type LibraryUpdateSummary = {
 	removed: number,
 };
 
-export type ListeningList = "topTracks" | "topAlbums" | "topArtists" | "recent" | "rediscover" | "neverPlayedFavorites" | "leastPlayedAlbums" | "unmatched";
+export type ListeningList = "topTracks" | "topAlbums" | "topArtists" | "topGenres" | "recent" | "rediscover" | "neverPlayedFavorites" | "leastPlayedAlbums" | "unmatched";
 
 export type ListeningListRequest = {
 	list: ListeningList,

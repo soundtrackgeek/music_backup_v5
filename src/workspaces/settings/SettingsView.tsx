@@ -3,6 +3,7 @@ import { RotateCcw } from "lucide-react";
 import { AiSettingsPanel } from "../../components/AiSettingsPanel";
 import { DiscogsSettingsPanel } from "../../components/DiscogsSettingsPanel";
 import { LastFmSettingsPanel } from "../../components/LastFmSettingsPanel";
+import { ListeningSourcesSettingsPanel } from "../../components/ListeningSourcesSettingsPanel";
 import { TrackSinglesSettingsPanel } from "../../components/TrackSinglesSettingsPanel";
 import { FanartSettingsPanel } from "../../components/FanartSettingsPanel";
 import { TmdbSettingsPanel } from "../../components/TmdbSettingsPanel";
@@ -45,6 +46,7 @@ export function SettingsView({ model }: { model: AppModel }) {
         <SettingsSection id="providers">
           <DiscogsSettingsPanel />
           <LastFmSettingsPanel />
+          <ListeningSourcesSettingsPanel />
           <TrackSinglesSettingsPanel />
           <FanartSettingsPanel />
           <TmdbSettingsPanel />

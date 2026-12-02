@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.229.0] - 2026-12-02
+
+### Added
+
+- Added **Top genres** next to **Top artists** in **Statistics → Listening**, ranking catalog genres by plays across matched tracks with period filtering (`All time`, `Last 30 days`, `Last 90 days`, `Last 12 months`).
+
+### Changed
+
+- Moved the **Listening sources** panel (Last.fm, ListenBrainz, and Aurora source configuration, sync, and play removal) from **Statistics → Listening** to **Settings → Providers**.
+
 ## [0.228.0] - 2026-12-02
 
 ### Added

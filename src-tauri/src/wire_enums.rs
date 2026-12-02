@@ -838,6 +838,8 @@ pub enum ListeningList {
     TopAlbums,
     #[serde(rename = "topArtists")]
     TopArtists,
+    #[serde(rename = "topGenres")]
+    TopGenres,
     #[serde(rename = "recent")]
     Recent,
     #[serde(rename = "rediscover")]

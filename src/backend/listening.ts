@@ -87,6 +87,13 @@ export async function getListeningList(list: ListeningList, periodDays: number |
   if (list === "unmatched") return [{ key: "outside", title: "Song You Streamed", artist: "Outside Artist", album: null, albumId: null, trackId: null, rating: null, plays: 9, lastPlayedAt: now - DAY, source: null, artistId: null, artistDisambiguation: null }];
   if (list === "recent") return rows.map((row) => ({ ...row, plays: 1, source: "lastfm" }));
   if (list === "topArtists") return rows.map((row) => ({ ...row, title: row.artist, artistId: row.artist.toLocaleLowerCase(), key: row.artist.toLocaleLowerCase(), album: null, albumId: null, trackId: null }));
+  if (list === "topGenres") {
+    return [
+      { key: "synthwave", title: "Synthwave", artist: "", artistId: null, artistDisambiguation: null, album: null, albumId: null, trackId: null, rating: null, plays: 153, lastPlayedAt: now - 5 * DAY, source: null },
+      { key: "synthpop", title: "Synthpop", artist: "", artistId: null, artistDisambiguation: null, album: null, albumId: null, trackId: null, rating: null, plays: 8, lastPlayedAt: now - 20 * DAY, source: null },
+      { key: "soundtrack", title: "Soundtrack", artist: "", artistId: null, artistDisambiguation: null, album: null, albumId: null, trackId: null, rating: null, plays: 3, lastPlayedAt: now - 1_300 * DAY, source: null },
+    ].slice(0, limit);
+  }
   return rows.slice(0, limit);
 }
 
