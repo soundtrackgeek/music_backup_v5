@@ -5732,16 +5732,23 @@ fn copy_database_to_unique_backup(db_path: &Path, backup_dir: &Path) -> Result<P
 }
 
 fn enforce_backup_retention(backup_dir: &Path, backup_retention: usize) -> Result<()> {
-    let mut backups = fs::read_dir(backup_dir)
+    let mut backups = Vec::new();
+    let mut orphaned_sidecars = Vec::new();
+
+    for entry in fs::read_dir(backup_dir)
         .with_context(|| format!("Could not read backup directory {}", backup_dir.display()))?
         .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            let path = entry.path();
-            path.extension()
-                .is_some_and(|extension| extension == "sqlite3")
-                && !is_aurora_sync_batch_backup(&path)
-        })
-        .collect::<Vec<_>>();
+    {
+        if !entry.file_type().is_ok_and(|file_type| file_type.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        if crate::db::is_database_backup_file(&path) && !is_aurora_sync_batch_backup(&path) {
+            backups.push(entry);
+        } else if crate::db::is_orphaned_database_backup_sidecar(&path) {
+            orphaned_sidecars.push(path);
+        }
+    }
 
     backups.sort_by_key(|entry| {
         entry
@@ -5752,8 +5759,16 @@ fn enforce_backup_retention(backup_dir: &Path, backup_retention: usize) -> Resul
     backups.reverse();
 
     for stale in backups.into_iter().skip(backup_retention) {
-        fs::remove_file(stale.path())
-            .with_context(|| format!("Could not remove stale backup {}", stale.path().display()))?;
+        let stale_path = stale.path();
+        fs::remove_file(&stale_path)
+            .with_context(|| format!("Could not remove stale backup {}", stale_path.display()))?;
+        crate::db::remove_sqlite_sidecars(&stale_path)?;
+    }
+
+    for sidecar in orphaned_sidecars {
+        if sidecar.exists() {
+            let _ = fs::remove_file(&sidecar);
+        }
     }
 
     Ok(())
@@ -8060,6 +8075,60 @@ mod tests {
 
         assert!(protected.is_file());
         assert!(!ordinary.exists());
+    }
+
+    #[test]
+    fn backup_retention_only_counts_and_prunes_music_library_backups_and_sidecars() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let now = std::time::SystemTime::now();
+
+        let write_with_age = |name: &str, age_secs: u64| {
+            let path = temp.path().join(name);
+            let file = fs::File::create(&path).expect("create file");
+            file.set_modified(now - std::time::Duration::from_secs(age_secs))
+                .expect("set modified");
+            path
+        };
+
+        // Other SQLite files that share OneDrive\_musicbackup (both newer and older than backups).
+        let aurora_state = write_with_age("aurora-state.sqlite3", 10);
+        let aurora_previous = write_with_age("aurora-state.previous.sqlite3", 20);
+        let aurora_history = write_with_age("aurora-history-device.sqlite3", 500);
+        let musicbrainz_sync = write_with_age("musicbrainz-overlay-sync.sqlite3", 600);
+        let temp_file = write_with_age(".aurora-state-backup.tmp.sqlite3", 700);
+
+        // Four music-library backups; retention = 3 should keep the 3 newest and prune the oldest.
+        let newest = write_with_age("music-library-20261201-before-import.sqlite3", 30);
+        let second = write_with_age("music-library-20261129-before-import.sqlite3", 100);
+        let third = write_with_age("music-library-20261128-before-import.sqlite3", 200);
+        let oldest = write_with_age("music-library-20261127-before-import.sqlite3", 300);
+
+        let newest_shm = write_with_age("music-library-20261201-before-import.sqlite3-shm", 30);
+        let oldest_wal = write_with_age("music-library-20261127-before-import.sqlite3-wal", 300);
+        let oldest_shm = write_with_age("music-library-20261127-before-import.sqlite3-shm", 300);
+        let orphaned_shm = write_with_age("music-library-20261120-before-import.sqlite3-shm", 400);
+        let orphaned_wal = write_with_age("music-library-20261120-before-import.sqlite3-wal", 400);
+        let aurora_shm = write_with_age("aurora-state.sqlite3-shm", 10);
+
+        enforce_backup_retention(temp.path(), 3).expect("retention");
+
+        assert!(aurora_state.is_file());
+        assert!(aurora_previous.is_file());
+        assert!(aurora_history.is_file());
+        assert!(musicbrainz_sync.is_file());
+        assert!(temp_file.is_file());
+        assert!(aurora_shm.is_file());
+
+        assert!(newest.is_file());
+        assert!(newest_shm.is_file());
+        assert!(second.is_file());
+        assert!(third.is_file());
+
+        assert!(!oldest.exists());
+        assert!(!oldest_wal.exists());
+        assert!(!oldest_shm.exists());
+        assert!(!orphaned_shm.exists());
+        assert!(!orphaned_wal.exists());
     }
 
     fn intake_rating_fixture(

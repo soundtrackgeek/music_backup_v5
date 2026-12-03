@@ -30,24 +30,25 @@ pub fn restore_database_backup_for_app(
 
 pub fn list_database_backups(conn: &Connection, db_path: &Path) -> Result<Vec<DatabaseBackup>> {
     let metadata_by_path = database_backup_metadata(conn)?;
-    let mut backups = Vec::new();
-    for backup_dir in backup_directories_for_db_path(db_path)? {
-        if !backup_dir.exists() {
-            continue;
-        }
-        let listed = fs::read_dir(&backup_dir)
-            .with_context(|| format!("Could not read backup directory {}", backup_dir.display()))?
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| sqlite_file_path(&entry.path()))
-            .map(|entry| {
-                let path = entry.path();
-                let key = backup_path_key(&path);
-                let metadata = metadata_by_path.get(&key);
-                database_backup_from_file(&path, metadata)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        backups.extend(listed);
+    let backup_dir = backup_directory_for_db_path(db_path)?;
+    if !backup_dir.exists() {
+        return Ok(Vec::new());
     }
+
+    let mut backups = fs::read_dir(&backup_dir)
+        .with_context(|| format!("Could not read backup directory {}", backup_dir.display()))?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|file_type| file_type.is_file())
+                && is_database_backup_file(&entry.path())
+        })
+        .map(|entry| {
+            let path = entry.path();
+            let key = backup_path_key(&path);
+            let metadata = metadata_by_path.get(&key);
+            database_backup_from_file(&path, metadata)
+        })
+        .collect::<Result<Vec<_>>>()?;
 
     backups.sort_by(|left, right| right.created_at.cmp(&left.created_at));
     Ok(backups)
@@ -195,24 +196,13 @@ fn onedrive_backup_directory() -> Option<PathBuf> {
     None
 }
 
-/// Where new backups are written: `<OneDrive>\_musicbackup`, or the old
-/// `backups` folder beside the database when OneDrive is not available.
+/// Where database backups are stored: `<OneDrive>\_musicbackup`, or the local
+/// `backups` folder beside the database only when OneDrive is not available.
 pub(crate) fn backup_directory_for_db_path(db_path: &Path) -> Result<PathBuf> {
     match onedrive_backup_directory() {
         Some(directory) => Ok(directory),
         None => legacy_backup_directory(db_path),
     }
-}
-
-/// Every folder that may hold restorable backups, current folder first. The old
-/// folder stays listed so backups made before the move to OneDrive still restore.
-pub(crate) fn backup_directories_for_db_path(db_path: &Path) -> Result<Vec<PathBuf>> {
-    let mut directories = vec![backup_directory_for_db_path(db_path)?];
-    let legacy = legacy_backup_directory(db_path)?;
-    if !directories.contains(&legacy) {
-        directories.push(legacy);
-    }
-    Ok(directories)
 }
 
 fn database_backup_metadata(conn: &Connection) -> Result<HashMap<String, BackupMetadata>> {
@@ -313,10 +303,38 @@ fn fallback_backup_operation(path: &Path) -> String {
     }
 }
 
+const DATABASE_BACKUP_PREFIX: &str = "music-library-";
+
 fn sqlite_file_path(path: &Path) -> bool {
     path.extension()
         .map(|extension| extension.eq_ignore_ascii_case("sqlite3"))
         .unwrap_or(false)
+}
+
+pub(crate) fn is_database_backup_file(path: &Path) -> bool {
+    if !sqlite_file_path(path) {
+        return false;
+    }
+    let Some(filename) = path.file_name().and_then(|value| value.to_str()) else {
+        return false;
+    };
+    let lower = filename.to_ascii_lowercase();
+    lower.starts_with(DATABASE_BACKUP_PREFIX) && !lower.ends_with(".tmp.sqlite3")
+}
+
+pub(crate) fn is_orphaned_database_backup_sidecar(path: &Path) -> bool {
+    let Some(filename) = path.file_name().and_then(|value| value.to_str()) else {
+        return false;
+    };
+    let lower = filename.to_ascii_lowercase();
+    if !lower.ends_with(".sqlite3-wal") && !lower.ends_with(".sqlite3-shm") {
+        return false;
+    }
+    let base_name = &filename[..filename.len() - 4];
+    if !is_database_backup_file(Path::new(base_name)) {
+        return false;
+    }
+    !path.with_file_name(base_name).exists()
 }
 
 fn backup_path_key(path: &Path) -> String {
@@ -329,23 +347,13 @@ fn resolve_database_backup_path(db_path: &Path, backup_path: &str) -> Result<Pat
         bail!("Choose a database backup before restoring");
     }
 
-    let mut backup_dirs = Vec::new();
-    for (index, directory) in backup_directories_for_db_path(db_path)?
-        .into_iter()
-        .enumerate()
-    {
-        if index == 0 {
-            fs::create_dir_all(&directory).with_context(|| {
-                format!("Could not create backup directory {}", directory.display())
-            })?;
-        }
-        if let Ok(canonical) = directory.canonicalize() {
-            backup_dirs.push(canonical);
-        } else if index == 0 {
-            bail!("Could not resolve backup directory {}", directory.display());
-        }
-    }
-    let backup_dir = backup_dirs[0].clone();
+    let backup_dir = backup_directory_for_db_path(db_path)?;
+    fs::create_dir_all(&backup_dir).with_context(|| {
+        format!("Could not create backup directory {}", backup_dir.display())
+    })?;
+    let backup_dir = backup_dir.canonicalize().with_context(|| {
+        format!("Could not resolve backup directory {}", backup_dir.display())
+    })?;
 
     let provided = PathBuf::from(trimmed);
     let candidate = if provided.is_absolute() {
@@ -364,8 +372,11 @@ fn resolve_database_backup_path(db_path: &Path, backup_path: &str) -> Result<Pat
     let candidate = candidate
         .canonicalize()
         .with_context(|| format!("Could not resolve database backup {}", candidate.display()))?;
-    if !backup_dirs.iter().any(|dir| candidate.starts_with(dir)) {
+    if !candidate.starts_with(&backup_dir) {
         bail!("Database backup must be inside the app backup directory");
+    }
+    if !is_database_backup_file(&candidate) {
+        bail!("Selected file is not a Music Library database backup");
     }
 
     Ok(candidate)
@@ -420,7 +431,7 @@ pub(super) fn create_database_file_backup(
     Ok(Some(backup_path))
 }
 
-fn remove_sqlite_sidecars(db_path: &Path) -> Result<()> {
+pub(crate) fn remove_sqlite_sidecars(db_path: &Path) -> Result<()> {
     for suffix in ["-wal", "-shm"] {
         let sidecar = sqlite_sidecar_path(db_path, suffix);
         if sidecar.exists() {
@@ -576,9 +587,40 @@ mod tests {
     }
 
     #[test]
-    fn backup_directories_keep_the_legacy_folder_after_the_move() {
+    fn backup_directory_falls_back_to_local_folder_without_onedrive() {
         let db_path = Path::new("C:/data/music-library.sqlite3");
-        let directories = backup_directories_for_db_path(db_path).expect("directories");
-        assert_eq!(directories, vec![Path::new("C:/data").join("backups")]);
+        let directory = backup_directory_for_db_path(db_path).expect("directory");
+        assert_eq!(directory, Path::new("C:/data").join("backups"));
+    }
+
+    #[test]
+    fn lists_only_music_library_backups_and_rejects_restoring_other_sqlite_files() {
+        let temp_dir = temp_test_dir("backup-filter");
+        let db_path = temp_dir.join("music-library.sqlite3");
+        let conn = seeded_file_database(&db_path, "active", "Active Album");
+        let backup_dir = backup_directory_for_db_path(&db_path).expect("backup directory");
+        fs::create_dir_all(&backup_dir).expect("create backup directory");
+
+        let real_backup = backup_dir.join("music-library-20261201-before-import.sqlite3");
+        drop(seeded_file_database(&real_backup, "backup", "Backup Album"));
+        let aurora_state = backup_dir.join("aurora-state.sqlite3");
+        drop(seeded_file_database(&aurora_state, "aurora", "Aurora State"));
+        let overlay = backup_dir.join("musicbrainz-overlay-sync.sqlite3");
+        drop(seeded_file_database(&overlay, "overlay", "Overlay"));
+        let temp_backup = backup_dir.join("music-library-partial.tmp.sqlite3");
+        drop(seeded_file_database(&temp_backup, "tmp", "Temp"));
+
+        let backups = list_database_backups(&conn, &db_path).expect("list database backups");
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].backup_path, real_backup.display().to_string());
+
+        let error = restore_database_backup(&db_path, &aurora_state.display().to_string())
+            .expect_err("reject non-backup sqlite file");
+        assert!(error
+            .to_string()
+            .contains("not a Music Library database backup"));
+
+        drop(conn);
+        fs::remove_dir_all(temp_dir).expect("remove temp dir");
     }
 }

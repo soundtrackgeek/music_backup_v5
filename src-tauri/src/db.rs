@@ -110,7 +110,10 @@ mod tools;
 mod tools_fix;
 mod tools_musicbrainz;
 use backups::create_database_file_backup;
-pub(crate) use backups::backup_directory_for_db_path;
+pub(crate) use backups::{
+    backup_directory_for_db_path, is_database_backup_file, is_orphaned_database_backup_sidecar,
+    remove_sqlite_sidecars,
+};
 #[cfg(test)]
 use backups::{list_database_backups, restore_database_backup};
 #[cfg(not(test))]

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.229.1] - 2026-12-03
+
+### Fixed
+
+- Fixed database backup retention (`enforce_backup_retention`) so it counts and prunes only `music-library-*.sqlite3` backup files instead of every `.sqlite3` file in `OneDrive\_musicbackup`, preventing shared sync databases (`aurora-state.sqlite3`, `aurora-history-*.sqlite3`, `musicbrainz-overlay-sync.sqlite3`) from consuming retention slots or being deleted.
+- Fixed backup pruning to also remove `-wal` and `-shm` sidecar files alongside pruned backups and sweep any already-orphaned `music-library-*.sqlite3-wal`/`-shm` sidecars.
+- Fixed database backup listing and restore validation to use only the active backup directory (`OneDrive\_musicbackup` when OneDrive is present) and ignore non-backup `.sqlite3` files.
+
 ## [0.229.0] - 2026-12-02
 
 ### Added
