@@ -566,6 +566,65 @@
   gap: 14px;
 }
 
+.score-credits-compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.score-credits-compare-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #55645f;
+}
+
+.score-compare-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 999px;
+  border: 1px solid #0f766e;
+  background: rgba(15, 118, 110, 0.1);
+  color: #0b625c;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.score-compare-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.score-compare-chip button:hover {
+  background: rgba(15, 118, 110, 0.18);
+}
+
+:root[data-theme="dark"] .score-credits-compare-label {
+  color: #a6bbb4;
+}
+
+:root[data-theme="dark"] .score-compare-chip {
+  border-color: #3db39e;
+  background: rgba(61, 179, 158, 0.16);
+  color: #8be0d0;
+}
+
+:root[data-theme="dark"] .score-compare-chip button:hover {
+  background: rgba(61, 179, 158, 0.28);
+}
+
 .score-credits-toolbar {
   display: flex;
   flex-wrap: wrap;

@@ -99,6 +99,27 @@ function formatRating(rating: number | null | undefined) {
   return `${(rating / 20).toFixed(1)}★`;
 }
 
+export function parseScoreCreditTerms(raw: string): string[] {
+  const seen = new Set<string>();
+  const terms: string[] = [];
+  for (const part of raw.split(/[,;]/)) {
+    const trimmed = part.trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed && !seen.has(key)) {
+      seen.add(key);
+      terms.push(trimmed);
+    }
+  }
+  return terms;
+}
+
+export function removeScoreCreditTerm(raw: string, indexToRemove: number): string {
+  const remaining = parseScoreCreditTerms(raw).filter(
+    (_, index) => index !== indexToRemove,
+  );
+  return remaining.join(", ");
+}
+
 export function ScoreCreditsChartPanel({
   contentControl,
   catalogRefreshKey,
@@ -178,6 +199,7 @@ export function ScoreCreditsChartPanel({
   const parsedYearFrom = yearFrom.trim() ? Number(yearFrom.trim()) : null;
   const parsedYearTo = yearTo.trim() ? Number(yearTo.trim()) : null;
   const parsedMinAlbums = minAlbums.trim() ? Number(minAlbums.trim()) : 1;
+  const searchTerms = parseScoreCreditTerms(search);
 
   // Query People leaderboard or Matched Scores list
   useEffect(() => {
@@ -435,13 +457,13 @@ export function ScoreCreditsChartPanel({
               type="text"
               aria-label={
                 viewMode === "people"
-                  ? "Search actor, director, creator, or writer"
-                  : "Search score title, composer, or person"
+                  ? "Search or compare actors, directors, creators, or writers"
+                  : "Search score titles, composers, or people"
               }
               placeholder={
                 viewMode === "people"
-                  ? "Find a person (e.g. Sylvester Stallone, Steven Spielberg)..."
-                  : "Search matched scores, composers, or people..."
+                  ? "Find or compare people (comma-separated, e.g. Sylvester Stallone, Arnold Schwarzenegger)..."
+                  : "Search matched scores, composers, or people (comma-separated)..."
               }
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -459,6 +481,30 @@ export function ScoreCreditsChartPanel({
           </div>
           {contentControl}
         </div>
+
+        {searchTerms.length > 1 ? (
+          <div
+            className="score-credits-compare-bar"
+            role="group"
+            aria-label="Compared search terms"
+          >
+            <span className="score-credits-compare-label">
+              Comparing ({searchTerms.length}):
+            </span>
+            {searchTerms.map((term, index) => (
+              <span key={term.toLowerCase()} className="score-compare-chip">
+                <span>{term}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${term}`}
+                  onClick={() => setSearch(removeScoreCreditTerm(search, index))}
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
 
         <div className="score-credits-toolbar">
           <div className="segmented-control" role="tablist" aria-label="Score credits view">
@@ -480,7 +526,15 @@ export function ScoreCreditsChartPanel({
               onClick={() => setViewMode("albums")}
             >
               <Clapperboard size={15} />
-              <span>Matched Scores ({formatNumber(syncStatus?.matchedAlbums ?? albumTotal)})</span>
+              <span>
+                Matched Scores (
+                {formatNumber(
+                  viewMode === "albums"
+                    ? albumTotal
+                    : (syncStatus?.matchedAlbums ?? albumTotal),
+                )}
+                )
+              </span>
             </button>
           </div>
 
@@ -544,7 +598,7 @@ export function ScoreCreditsChartPanel({
             <span>Composer</span>
             <input
               type="text"
-              placeholder="e.g. Jerry Goldsmith"
+              placeholder="e.g. Jerry Goldsmith, John Williams"
               value={composer}
               onChange={(e) => setComposer(e.target.value)}
             />

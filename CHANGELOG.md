@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.230.0] - 2026-12-03
+
+### Added
+
+- Added multi-person and multi-composer comparison search to **Charts → Score Credits**: entering comma- or semicolon-separated names (for example `Arnold Schwarzenegger, Sylvester Stallone, Bruce Willis`) now matches all listed people side-by-side in **People Charts** and **Matched Scores**, with removable comparison chips for quickly refining the list.
+
+### Fixed
+
+- Fixed the **Matched Scores** tab counter in **Charts → Score Credits** to show the filtered score count when viewing Matched Scores and ensured person searches in Matched Scores respect the selected role filter.
+
 ## [0.229.1] - 2026-12-03
 
 ### Fixed

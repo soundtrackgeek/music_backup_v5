@@ -1925,36 +1925,90 @@ pub(crate) fn read_sync_status(conn: &Connection) -> Result<TmdbScoreSyncStatus>
     })
 }
 
-fn push_role_filter_clause(role_group: Option<&str>, clauses: &mut Vec<String>) {
-    match role_group.unwrap_or("all").trim().to_ascii_lowercase().as_str() {
-        "" | "all" => {
-            clauses.push("c.role_group != 'composer'".to_owned());
-        }
-        "actor" => {
-            clauses.push("c.role_group = 'actor'".to_owned());
-        }
-        "director" => {
-            clauses.push("c.role_group = 'director'".to_owned());
-        }
-        "creator" => {
-            clauses.push("c.role_group = 'creator'".to_owned());
-        }
-        "writer" => {
-            clauses.push("c.role_group = 'writer'".to_owned());
-        }
-        "screenplay" => {
-            clauses.push("c.role_group = 'writer' AND lower(c.job) LIKE '%screenplay%'".to_owned());
-        }
-        "novel" => {
-            clauses.push(
-                "c.role_group = 'writer' AND (lower(c.job) LIKE '%novel%' OR lower(c.job) IN ('book', 'short story', 'graphic novel', 'comic book', 'novella'))"
-                    .to_owned(),
-            );
-        }
-        _ => {
-            clauses.push("c.role_group != 'composer'".to_owned());
+fn parse_search_terms(raw: &str) -> Vec<String> {
+    let mut terms = Vec::new();
+    for part in raw.split([',', ';']) {
+        let normalized = part.trim().to_lowercase();
+        if !normalized.is_empty() && !terms.contains(&normalized) {
+            terms.push(normalized);
         }
     }
+    terms
+}
+
+fn escape_like_term(term: &str) -> String {
+    term.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+fn push_like_any_term_clause(
+    column_expr: &str,
+    raw: Option<&str>,
+    clauses: &mut Vec<String>,
+    bound: &mut Vec<Value>,
+) {
+    let Some(raw) = raw else {
+        return;
+    };
+    let terms = parse_search_terms(raw);
+    if terms.is_empty() {
+        return;
+    }
+    let mut term_clauses = Vec::with_capacity(terms.len());
+    for term in terms {
+        bound.push(Value::Text(format!("%{}%", escape_like_term(&term))));
+        term_clauses.push(format!(
+            "{column_expr} LIKE ?{} ESCAPE '\\'",
+            bound.len()
+        ));
+    }
+    if term_clauses.len() == 1 {
+        clauses.push(term_clauses.remove(0));
+    } else {
+        clauses.push(format!("({})", term_clauses.join(" OR ")));
+    }
+}
+
+fn push_role_filter_clause_for(
+    alias: &str,
+    role_group: Option<&str>,
+    clauses: &mut Vec<String>,
+) {
+    match role_group.unwrap_or("all").trim().to_ascii_lowercase().as_str() {
+        "" | "all" => {
+            clauses.push(format!("{alias}.role_group != 'composer'"));
+        }
+        "actor" => {
+            clauses.push(format!("{alias}.role_group = 'actor'"));
+        }
+        "director" => {
+            clauses.push(format!("{alias}.role_group = 'director'"));
+        }
+        "creator" => {
+            clauses.push(format!("{alias}.role_group = 'creator'"));
+        }
+        "writer" => {
+            clauses.push(format!("{alias}.role_group = 'writer'"));
+        }
+        "screenplay" => {
+            clauses.push(format!(
+                "{alias}.role_group = 'writer' AND lower({alias}.job) LIKE '%screenplay%'"
+            ));
+        }
+        "novel" => {
+            clauses.push(format!(
+                "{alias}.role_group = 'writer' AND (lower({alias}.job) LIKE '%novel%' OR lower({alias}.job) IN ('book', 'short story', 'graphic novel', 'comic book', 'novella'))"
+            ));
+        }
+        _ => {
+            clauses.push(format!("{alias}.role_group != 'composer'"));
+        }
+    }
+}
+
+fn push_role_filter_clause(role_group: Option<&str>, clauses: &mut Vec<String>) {
+    push_role_filter_clause_for("c", role_group, clauses);
 }
 
 fn push_album_filter_clauses(
@@ -2062,18 +2116,19 @@ pub(crate) fn query_person_chart(
         clauses.push("m.based_on_book = 1".to_owned());
     }
 
-    if let Some(search) = request.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        bound.push(Value::Text(format!("%{}%", search.to_lowercase())));
-        clauses.push(format!("lower(c.person_name) LIKE ?{}", bound.len()));
-    }
+    push_like_any_term_clause(
+        "lower(c.person_name)",
+        request.search.as_deref(),
+        &mut clauses,
+        &mut bound,
+    );
 
-    if let Some(composer) = request.composer.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        bound.push(Value::Text(format!("%{}%", composer.to_lowercase())));
-        clauses.push(format!(
-            "lower(COALESCE(a.album_artist_display, '')) LIKE ?{}",
-            bound.len()
-        ));
-    }
+    push_like_any_term_clause(
+        "lower(COALESCE(a.album_artist_display, ''))",
+        request.composer.as_deref(),
+        &mut clauses,
+        &mut bound,
+    );
 
     push_album_filter_clauses(
         request.genre.as_deref(),
@@ -2399,13 +2454,12 @@ pub(crate) fn query_score_albums(
         clauses.push("m.based_on_book = 1".to_owned());
     }
 
-    if let Some(composer) = request.composer.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        bound.push(Value::Text(format!("%{}%", composer.to_lowercase())));
-        clauses.push(format!(
-            "lower(COALESCE(a.album_artist_display, '')) LIKE ?{}",
-            bound.len()
-        ));
-    }
+    push_like_any_term_clause(
+        "lower(COALESCE(a.album_artist_display, ''))",
+        request.composer.as_deref(),
+        &mut clauses,
+        &mut bound,
+    );
 
     push_album_filter_clauses(
         request.genre.as_deref(),
@@ -2419,18 +2473,28 @@ pub(crate) fn query_score_albums(
         &mut bound,
     );
 
-    if let Some(search) = request.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        bound.push(Value::Text(format!("%{}%", search.to_lowercase())));
-        let p = bound.len();
-        clauses.push(format!(
-            "(lower(COALESCE(a.album, '')) LIKE ?{p}
-              OR lower(COALESCE(m.tmdb_title, '')) LIKE ?{p}
-              OR lower(COALESCE(a.album_artist_display, '')) LIKE ?{p}
-              OR EXISTS (
-                  SELECT 1 FROM tmdb_score_credits c2
-                  WHERE c2.album_id = a.id AND lower(c2.person_name) LIKE ?{p}
-              ))"
-        ));
+    if let Some(search) = request.search.as_deref() {
+        let terms = parse_search_terms(search);
+        if !terms.is_empty() {
+            let mut role_clauses = Vec::new();
+            push_role_filter_clause_for("c2", request.role_group.as_deref(), &mut role_clauses);
+            let role_sql = role_clauses.join(" AND ");
+            let mut term_clauses = Vec::with_capacity(terms.len());
+            for term in terms {
+                bound.push(Value::Text(format!("%{}%", escape_like_term(&term))));
+                let p = bound.len();
+                term_clauses.push(format!(
+                    "(lower(COALESCE(a.album, '')) LIKE ?{p} ESCAPE '\\'
+                      OR lower(COALESCE(m.tmdb_title, '')) LIKE ?{p} ESCAPE '\\'
+                      OR lower(COALESCE(a.album_artist_display, '')) LIKE ?{p} ESCAPE '\\'
+                      OR EXISTS (
+                          SELECT 1 FROM tmdb_score_credits c2
+                          WHERE c2.album_id = a.id AND {role_sql} AND lower(c2.person_name) LIKE ?{p} ESCAPE '\\'
+                      ))"
+                ));
+            }
+            clauses.push(format!("({})", term_clauses.join(" OR ")));
+        }
     }
 
     // Person filter (by exact TMDB person ID or person name)
@@ -2438,14 +2502,13 @@ pub(crate) fn query_score_albums(
     if let Some(person_id) = request.tmdb_person_id {
         bound.push(Value::Integer(person_id));
         person_subclauses.push(format!("c.tmdb_person_id = ?{}", bound.len()));
-    } else if let Some(person_name) = request
-        .person_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        bound.push(Value::Text(format!("%{}%", person_name.to_lowercase())));
-        person_subclauses.push(format!("lower(c.person_name) LIKE ?{}", bound.len()));
+    } else {
+        push_like_any_term_clause(
+            "lower(c.person_name)",
+            request.person_name.as_deref(),
+            &mut person_subclauses,
+            &mut bound,
+        );
     }
 
     if !person_subclauses.is_empty() {
@@ -2607,11 +2670,11 @@ pub(crate) fn query_score_albums(
              WHERE album_id = ?1
              ORDER BY billing_order ASC, id ASC",
         )?;
-        let person_name_needle = request
+        let person_name_needles = request
             .person_name
             .as_deref()
-            .map(|s| s.trim().to_lowercase())
-            .filter(|s| !s.is_empty());
+            .map(parse_search_terms)
+            .unwrap_or_default();
 
         for album_row in &mut rows {
             let credits = credit_stmt.query_map(params![&album_row.album_id], |row| {
@@ -2636,12 +2699,13 @@ pub(crate) fn query_score_albums(
                     }
                 }
 
+                let pname_lower = pname.to_lowercase();
                 let is_target_person = request
                     .tmdb_person_id
                     .is_some_and(|target| target == pid)
-                    || person_name_needle
-                        .as_deref()
-                        .is_some_and(|needle| pname.to_lowercase().contains(needle));
+                    || person_name_needles
+                        .iter()
+                        .any(|needle| pname_lower.contains(needle));
                 if is_target_person {
                     let role_desc = if role_group == "actor" {
                         match character_name {
@@ -3412,6 +3476,227 @@ mod tests {
         assert_eq!(book_scores.rows[0].album_id, "alb:rambo");
         assert!(book_scores.rows[0].based_on_book);
         assert_eq!(book_scores.rows[0].novel_authors, vec!["David Morrell (Novel)"]);
+    }
+
+    #[test]
+    fn parses_and_queries_multiple_people_for_comparison() {
+        assert_eq!(
+            parse_search_terms("arnold schwarzenegger,sylvester stallone,bruce willis"),
+            vec![
+                "arnold schwarzenegger".to_owned(),
+                "sylvester stallone".to_owned(),
+                "bruce willis".to_owned(),
+            ]
+        );
+        assert_eq!(
+            parse_search_terms(" Sylvester Stallone ; Arnold Schwarzenegger,  , sylvester stallone "),
+            vec![
+                "sylvester stallone".to_owned(),
+                "arnold schwarzenegger".to_owned(),
+            ]
+        );
+
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        db::configure(&conn).expect("configure");
+        db::migrate(&conn).expect("migrate");
+
+        conn.execute_batch(
+            "INSERT INTO import_runs (id, source_path, started_at, completed_at, status, track_rows, album_count)
+             VALUES (1, 'lib.tsv', '2026-12-03', '2026-12-03', 'completed', 40, 4);
+             INSERT INTO albums (
+                 id, import_run_id, album, album_artist_display, canonical_genre, genre_normalized,
+                 year, release_year, total_tracks, rated_tracks, rating_completeness, total_seconds,
+                 loved_tracks, tmoe_seconds, ae_ratio, album_rating, calculated_album_rating,
+                 effective_album_rating, album_score
+             ) VALUES
+             ('alb:rambo', 1, 'First Blood', 'Jerry Goldsmith', 'Action', 'action', 1982, 1982, 10, 10, 1.0, 2400, 4, 900, 0.375, 90, 90, 90, 18.5),
+             ('alb:predator', 1, 'Predator', 'Alan Silvestri', 'Action', 'action', 1987, 1987, 10, 10, 1.0, 2200, 6, 1000, 0.45, 95, 95, 95, 22.0),
+             ('alb:t2', 1, 'Terminator 2', 'Brad Fiedel', 'Sci-Fi', 'sci-fi', 1991, 1991, 10, 10, 1.0, 2600, 5, 1100, 0.42, 92, 92, 92, 20.5),
+             ('alb:diehard', 1, 'Die Hard', 'Michael Kamen', 'Action', 'action', 1988, 1988, 10, 10, 1.0, 2500, 3, 850, 0.34, 88, 88, 88, 17.5);"
+        )
+        .expect("seed albums");
+
+        let make_actor = |id: i64, name: &str| TmdbCreditPerson {
+            tmdb_person_id: id,
+            person_name: name.to_owned(),
+            profile_path: None,
+            role_group: "actor".to_owned(),
+            job: "Actor".to_owned(),
+            character_name: None,
+            billing_order: 0,
+            episode_count: None,
+        };
+        let make_movie = |tmdb_id: i64, title: &str, year: i32, credits: Vec<TmdbCreditPerson>| {
+            ExtractedMedia {
+                media_type: "movie".to_owned(),
+                tmdb_id,
+                tmdb_title: title.to_owned(),
+                original_title: None,
+                release_year: Some(year),
+                poster_path: None,
+                overview: None,
+                based_on_book: false,
+                credits,
+            }
+        };
+
+        save_match(
+            &conn,
+            "alb:rambo",
+            &make_movie(1368, "First Blood", 1982, vec![make_actor(16483, "Sylvester Stallone")]),
+            true,
+            "high",
+            "matched",
+            false,
+        )
+        .unwrap();
+        save_match(
+            &conn,
+            "alb:predator",
+            &make_movie(106, "Predator", 1987, vec![make_actor(1100, "Arnold Schwarzenegger")]),
+            true,
+            "high",
+            "matched",
+            false,
+        )
+        .unwrap();
+        save_match(
+            &conn,
+            "alb:t2",
+            &make_movie(280, "Terminator 2", 1991, vec![make_actor(1100, "Arnold Schwarzenegger")]),
+            true,
+            "high",
+            "matched",
+            false,
+        )
+        .unwrap();
+        save_match(
+            &conn,
+            "alb:diehard",
+            &make_movie(562, "Die Hard", 1988, vec![make_actor(62, "Bruce Willis")]),
+            true,
+            "high",
+            "matched",
+            false,
+        )
+        .unwrap();
+
+        let comparison = query_person_chart(
+            &conn,
+            &TmdbPersonChartRequest {
+                role_group: Some("actor".to_owned()),
+                media_type: Some("movie".to_owned()),
+                based_on_book_only: None,
+                deduplicate_by_title: None,
+                search: Some("arnold schwarzenegger,sylvester stallone,bruce willis".to_owned()),
+                composer: None,
+                genre: None,
+                genres: None,
+                excluded_genres: None,
+                year_from: None,
+                year_to: None,
+                completeness_min: None,
+                completeness_max: None,
+                min_albums: Some(1),
+                sort_by: Some("albumCount".to_owned()),
+                sort_direction: Some("desc".to_owned()),
+                limit: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(comparison.total_count, 3);
+        let names: Vec<&str> = comparison.rows.iter().map(|r| r.person_name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["Arnold Schwarzenegger", "Sylvester Stallone", "Bruce Willis"]
+        );
+        assert_eq!(comparison.rows[0].album_count, 2);
+
+        // Multi-composer filter narrows the same comparison cleanly
+        let filtered_composers = query_person_chart(
+            &conn,
+            &TmdbPersonChartRequest {
+                role_group: Some("actor".to_owned()),
+                media_type: Some("movie".to_owned()),
+                based_on_book_only: None,
+                deduplicate_by_title: None,
+                search: Some("arnold schwarzenegger, sylvester stallone, bruce willis,".to_owned()),
+                composer: Some("Jerry Goldsmith, Michael Kamen".to_owned()),
+                genre: None,
+                genres: None,
+                excluded_genres: None,
+                year_from: None,
+                year_to: None,
+                completeness_min: None,
+                completeness_max: None,
+                min_albums: Some(1),
+                sort_by: Some("name".to_owned()),
+                sort_direction: Some("asc".to_owned()),
+                limit: None,
+            },
+        )
+        .unwrap();
+        let composer_filtered_names: Vec<&str> = filtered_composers
+            .rows
+            .iter()
+            .map(|r| r.person_name.as_str())
+            .collect();
+        assert_eq!(composer_filtered_names, vec!["Bruce Willis", "Sylvester Stallone"]);
+
+        // Matched Scores tab also matches multiple comma-separated actors and respects role_group
+        let albums_by_actors = query_score_albums(
+            &conn,
+            &TmdbScoreAlbumsRequest {
+                tmdb_person_id: None,
+                person_name: None,
+                role_group: Some("actor".to_owned()),
+                media_type: Some("movie".to_owned()),
+                based_on_book_only: None,
+                deduplicate_by_title: None,
+                search: Some("sylvester stallone, bruce willis".to_owned()),
+                composer: None,
+                genre: None,
+                genres: None,
+                excluded_genres: None,
+                year_from: None,
+                year_to: None,
+                completeness_min: None,
+                completeness_max: None,
+                sort_by: Some("title".to_owned()),
+                sort_direction: Some("asc".to_owned()),
+                limit: None,
+            },
+        )
+        .unwrap();
+        let album_ids: Vec<&str> = albums_by_actors.rows.iter().map(|r| r.album_id.as_str()).collect();
+        assert_eq!(album_ids, vec!["alb:diehard", "alb:rambo"]);
+
+        let albums_as_directors = query_score_albums(
+            &conn,
+            &TmdbScoreAlbumsRequest {
+                tmdb_person_id: None,
+                person_name: None,
+                role_group: Some("director".to_owned()),
+                media_type: Some("movie".to_owned()),
+                based_on_book_only: None,
+                deduplicate_by_title: None,
+                search: Some("sylvester stallone, bruce willis".to_owned()),
+                composer: None,
+                genre: None,
+                genres: None,
+                excluded_genres: None,
+                year_from: None,
+                year_to: None,
+                completeness_min: None,
+                completeness_max: None,
+                sort_by: None,
+                sort_direction: None,
+                limit: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(albums_as_directors.rows.len(), 0);
     }
 
     #[test]
