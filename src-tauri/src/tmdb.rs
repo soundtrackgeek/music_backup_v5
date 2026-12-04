@@ -2433,6 +2433,88 @@ pub(crate) fn query_person_chart(
     })
 }
 
+fn cmp_opt_f64_nulls_last(a: Option<f64>, b: Option<f64>, desc: bool) -> std::cmp::Ordering {
+    match (a, b) {
+        (Some(va), Some(vb)) => {
+            let ord = va.total_cmp(&vb);
+            if desc {
+                ord.reverse()
+            } else {
+                ord
+            }
+        }
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+fn cmp_opt_ord_nulls_last<T: Ord>(a: Option<T>, b: Option<T>, desc: bool) -> std::cmp::Ordering {
+    match (a, b) {
+        (Some(va), Some(vb)) => {
+            let ord = va.cmp(&vb);
+            if desc {
+                ord.reverse()
+            } else {
+                ord
+            }
+        }
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+fn is_better_representative_album(
+    cand_score: Option<f64>,
+    cand_rating: Option<i32>,
+    cand_loved: i64,
+    curr_score: Option<f64>,
+    curr_rating: Option<i32>,
+    curr_loved: i64,
+) -> bool {
+    cmp_opt_f64_nulls_last(cand_score, curr_score, true)
+        .then_with(|| cmp_opt_ord_nulls_last(cand_rating, curr_rating, true))
+        .then_with(|| cand_loved.cmp(&curr_loved).reverse())
+        == std::cmp::Ordering::Less
+}
+
+fn sort_score_album_rows(rows: &mut [TmdbScoreAlbumRow], sort_by: &str, desc: bool) {
+    rows.sort_by(|a, b| {
+        let ord = match sort_by {
+            "rating" => cmp_opt_ord_nulls_last(
+                a.effective_album_rating,
+                b.effective_album_rating,
+                desc,
+            )
+            .then_with(|| cmp_opt_f64_nulls_last(a.album_score, b.album_score, true)),
+            "year" => cmp_opt_ord_nulls_last(
+                a.release_year.or(a.year),
+                b.release_year.or(b.year),
+                desc,
+            )
+            .then_with(|| a.album.cmp(&b.album)),
+            "title" => {
+                let primary = a.tmdb_title.to_lowercase().cmp(&b.tmdb_title.to_lowercase());
+                if desc {
+                    primary.reverse()
+                } else {
+                    primary
+                }
+            }
+            "lovedTracks" => {
+                let primary = a.loved_tracks.cmp(&b.loved_tracks);
+                let primary = if desc { primary.reverse() } else { primary };
+                primary.then_with(|| cmp_opt_f64_nulls_last(a.album_score, b.album_score, true))
+            }
+            _ => cmp_opt_f64_nulls_last(a.album_score, b.album_score, desc).then_with(|| {
+                cmp_opt_ord_nulls_last(a.effective_album_rating, b.effective_album_rating, true)
+            }),
+        };
+        ord.then_with(|| a.album_id.cmp(&b.album_id))
+    });
+}
+
 pub(crate) fn query_score_albums(
     conn: &Connection,
     request: &TmdbScoreAlbumsRequest,
@@ -2520,12 +2602,13 @@ pub(crate) fn query_score_albums(
     }
 
     let where_sql = clauses.join(" AND ");
+    let sort_by = request.sort_by.as_deref().unwrap_or("albumScore");
     let desc = !request
         .sort_direction
         .as_deref()
         .is_some_and(|d| d.eq_ignore_ascii_case("asc"));
     let dir = if desc { "DESC" } else { "ASC" };
-    let order_sql = match request.sort_by.as_deref().unwrap_or("albumScore") {
+    let order_sql = match sort_by {
         "rating" => format!("a.effective_album_rating {dir} NULLS LAST, a.album_score DESC NULLS LAST"),
         "year" => format!("COALESCE(m.release_year, a.year) {dir} NULLS LAST, a.album ASC"),
         "title" => format!("lower(COALESCE(m.tmdb_title, a.album, '')) {dir}"),
@@ -2535,13 +2618,17 @@ pub(crate) fn query_score_albums(
 
     let limit = request.limit.unwrap_or(200).clamp(1, 1000) as i64;
     let deduplicate = request.deduplicate_by_title.unwrap_or(false);
-    let mut total_count: i64 = conn.query_row(
-        &format!(
-            "SELECT COUNT(*) FROM tmdb_score_matches m INNER JOIN albums a ON a.id = m.album_id WHERE {where_sql}"
-        ),
-        rusqlite::params_from_iter(bound.iter()),
-        |row| row.get(0),
-    )?;
+    let mut total_count: i64 = if deduplicate {
+        0
+    } else {
+        conn.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM tmdb_score_matches m INNER JOIN albums a ON a.id = m.album_id WHERE {where_sql}"
+            ),
+            rusqlite::params_from_iter(bound.iter()),
+            |row| row.get(0),
+        )?
+    };
 
     let sql = if deduplicate {
         format!(
@@ -2566,7 +2653,7 @@ pub(crate) fn query_score_albums(
              FROM tmdb_score_matches m
              INNER JOIN albums a ON a.id = m.album_id
              WHERE {where_sql}
-             ORDER BY {order_sql}"
+             ORDER BY a.id ASC"
         )
     } else {
         bound.push(Value::Integer(limit));
@@ -2639,16 +2726,14 @@ pub(crate) fn query_score_albums(
             match best_index.get(&key).copied() {
                 Some(idx) => {
                     let existing = &deduped[idx];
-                    let better = (
-                        row.album_score.unwrap_or(-1.0),
-                        row.effective_album_rating.unwrap_or(-1),
+                    if is_better_representative_album(
+                        row.album_score,
+                        row.effective_album_rating,
                         row.loved_tracks,
-                    ) > (
-                        existing.album_score.unwrap_or(-1.0),
-                        existing.effective_album_rating.unwrap_or(-1),
+                        existing.album_score,
+                        existing.effective_album_rating,
                         existing.loved_tracks,
-                    );
-                    if better {
+                    ) {
                         deduped[idx] = row;
                     }
                 }
@@ -2658,6 +2743,7 @@ pub(crate) fn query_score_albums(
                 }
             }
         }
+        sort_score_album_rows(&mut deduped, sort_by, desc);
         total_count = deduped.len() as i64;
         deduped.truncate(limit as usize);
         rows = deduped;
@@ -3697,6 +3783,116 @@ mod tests {
         )
         .unwrap();
         assert_eq!(albums_as_directors.rows.len(), 0);
+    }
+
+    #[test]
+    fn deduplicated_score_albums_sort_selected_representatives_before_limit() {
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        db::configure(&conn).expect("configure");
+        db::migrate(&conn).expect("migrate");
+
+        conn.execute_batch(
+            "INSERT INTO import_runs (id, source_path, started_at, completed_at, status, track_rows, album_count)
+             VALUES (1, 'lib.tsv', '2026-12-04', '2026-12-04', 'completed', 30, 3);
+             INSERT INTO albums (
+                 id, import_run_id, album, album_artist_display, canonical_genre, genre_normalized,
+                 year, release_year, total_tracks, rated_tracks, rating_completeness, total_seconds,
+                 loved_tracks, tmoe_seconds, ae_ratio, album_rating, calculated_album_rating,
+                 effective_album_rating, album_score
+             ) VALUES
+             ('alb:tv-s1', 1, 'Chronicle: Season 1', 'Composer A', 'TV', 'tv', 2024, 2024, 10, 10, 1.0, 2400, 10, 900, 0.375, 98, 98, 98, 15.0),
+             ('alb:tv-s2', 1, 'Chronicle: Season 2', 'Composer A', 'TV', 'tv', 2020, 2020, 10, 10, 1.0, 2400, 1, 900, 0.375, 80, 80, 80, 25.0),
+             ('alb:movie', 1, 'Solo Feature', 'Composer B', 'Drama', 'drama', 2022, 2022, 10, 10, 1.0, 2400, 5, 900, 0.375, 90, 90, 90, 20.0);"
+        )
+        .expect("seed albums");
+
+        let tv_show = ExtractedMedia {
+            media_type: "tv".to_owned(),
+            tmdb_id: 9001,
+            tmdb_title: "Chronicle".to_owned(),
+            original_title: None,
+            release_year: None,
+            poster_path: None,
+            overview: None,
+            based_on_book: false,
+            credits: vec![],
+        };
+        let movie = ExtractedMedia {
+            media_type: "movie".to_owned(),
+            tmdb_id: 9002,
+            tmdb_title: "Solo Feature".to_owned(),
+            original_title: None,
+            release_year: Some(2022),
+            poster_path: None,
+            overview: None,
+            based_on_book: false,
+            credits: vec![],
+        };
+
+        save_match(&conn, "alb:tv-s1", &tv_show, true, "high", "matched", false).unwrap();
+        save_match(&conn, "alb:tv-s2", &tv_show, true, "high", "matched", false).unwrap();
+        save_match(&conn, "alb:movie", &movie, true, "high", "matched", false).unwrap();
+
+        let base_req = |sort_by: &str, sort_direction: &str, limit: Option<i32>| {
+            TmdbScoreAlbumsRequest {
+                tmdb_person_id: None,
+                person_name: None,
+                role_group: None,
+                media_type: None,
+                based_on_book_only: None,
+                deduplicate_by_title: Some(true),
+                search: None,
+                composer: None,
+                genre: None,
+                genres: None,
+                excluded_genres: None,
+                year_from: None,
+                year_to: None,
+                completeness_min: None,
+                completeness_max: None,
+                sort_by: Some(sort_by.to_owned()),
+                sort_direction: Some(sort_direction.to_owned()),
+                limit,
+            }
+        };
+
+        // Highest-scoring TV season (alb:tv-s2, loved_tracks = 1) must not inherit alb:tv-s1's slot.
+        // Movie (5 loved tracks) must appear before the TV series (1 loved track).
+        let loved_desc = query_score_albums(&conn, &base_req("lovedTracks", "desc", None)).unwrap();
+        assert_eq!(loved_desc.total_count, 2);
+        let loved_ids: Vec<(&str, i64)> = loved_desc
+            .rows
+            .iter()
+            .map(|r| (r.album_id.as_str(), r.loved_tracks))
+            .collect();
+        assert_eq!(loved_ids, vec![("alb:movie", 5), ("alb:tv-s2", 1)]);
+
+        // With limit = 1, only the movie (5 loved tracks) should be returned.
+        let loved_top_one =
+            query_score_albums(&conn, &base_req("lovedTracks", "desc", Some(1))).unwrap();
+        assert_eq!(loved_top_one.total_count, 2);
+        assert_eq!(loved_top_one.rows.len(), 1);
+        assert_eq!(loved_top_one.rows[0].album_id, "alb:movie");
+        assert_eq!(loved_top_one.rows[0].loved_tracks, 5);
+
+        // Other sort modes must also sort the chosen representatives, not the replaced season.
+        let rating_desc = query_score_albums(&conn, &base_req("rating", "desc", None)).unwrap();
+        assert_eq!(
+            rating_desc.rows.iter().map(|r| r.album_id.as_str()).collect::<Vec<_>>(),
+            vec!["alb:movie", "alb:tv-s2"]
+        );
+
+        let score_asc = query_score_albums(&conn, &base_req("albumScore", "asc", None)).unwrap();
+        assert_eq!(
+            score_asc.rows.iter().map(|r| r.album_id.as_str()).collect::<Vec<_>>(),
+            vec!["alb:movie", "alb:tv-s2"]
+        );
+
+        let year_desc = query_score_albums(&conn, &base_req("year", "desc", None)).unwrap();
+        assert_eq!(
+            year_desc.rows.iter().map(|r| r.album_id.as_str()).collect::<Vec<_>>(),
+            vec!["alb:movie", "alb:tv-s2"]
+        );
     }
 
     #[test]

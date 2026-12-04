@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.230.1] - 2026-12-04
+
+### Fixed
+
+- Fixed deduplicated score sorting in **Charts → Score Credits → Matched Scores** and person drilldowns when **One credit per movie/TV show** is enabled: the highest-scoring representative album is now chosen per movie/TV title before sorting by the selected sort order (such as **Loved tracks**, **Rating**, **Year**, or **Album score**) and applying the result limit, so a replaced season no longer inherits another season's rank.
+
 ## [0.230.0] - 2026-12-03
 
 ### Added
