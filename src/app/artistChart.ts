@@ -32,6 +32,15 @@ export function ratedAlbumsLabel(request: { ratedThresholdPercent: number | null
   return `${request.ratedThresholdPercent ?? 100}% rated`;
 }
 
+export function averageScoreLabel(request: {
+  ratedThresholdPercent: number | null;
+  scoreOnlyRatedAlbums: boolean;
+}) {
+  return request.scoreOnlyRatedAlbums
+    ? `Avg score (${request.ratedThresholdPercent ?? 100}%)`
+    : "Avg score";
+}
+
 export function artistChartMetricLabel(metric: string) {
   return (
     artistChartMetricOptions.find((option) => option.value === metric)?.label ??
@@ -55,6 +64,7 @@ export function createArtistChartRequest(): ArtistChartRequest {
     ratedThresholdPercent: null,
     minCompleteAlbums: null,
     maxCompleteAlbums: null,
+    scoreOnlyRatedAlbums: false,
     includeVariousArtists: false,
     yearsPickArtists: false,
     limit: 100,
@@ -90,6 +100,7 @@ export function countArtistChartFilters(request: ArtistChartRequest) {
     request.minCompleteAlbums != null,
     request.maxCompleteAlbums != null,
     request.ratedThresholdPercent != null,
+    request.scoreOnlyRatedAlbums,
     request.includeVariousArtists,
     request.yearsPickArtists,
     !sameSources(request.albumChartSources, defaults.albumChartSources),

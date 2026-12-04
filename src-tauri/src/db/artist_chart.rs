@@ -68,6 +68,11 @@ pub struct ArtistChartRequest {
     /// Hide artists with more rated albums than this.
     #[serde(default)]
     pub max_complete_albums: Option<i64>,
+    /// When true, `average_album_score` only averages albums that meet
+    /// `rated_threshold_percent` (100% by default), ignoring explicit album
+    /// ratings on less-rated albums.
+    #[serde(default)]
+    pub score_only_rated_albums: bool,
     #[serde(default)]
     pub include_various_artists: bool,
     /// When true, the year range and the excluded years only pick which artists
@@ -98,6 +103,7 @@ impl Default for ArtistChartRequest {
             rated_threshold_percent: None,
             min_complete_albums: None,
             max_complete_albums: None,
+            score_only_rated_albums: false,
             include_various_artists: false,
             years_pick_artists: false,
             limit: default_artist_chart_limit(),
@@ -245,6 +251,13 @@ pub(crate) fn artist_chart(
         .clamp(1.0, 100.0)
         / 100.0
         - 1e-9;
+    let average_album_score_sql = if request.score_only_rated_albums {
+        format!(
+            "AVG(CASE WHEN a.rating_completeness >= {rated_threshold:.9} THEN a.album_score END)"
+        )
+    } else {
+        "AVG(a.album_score)".to_string()
+    };
     let album_key = catalog_artist_key_sql("a.album_artist_display");
     let track_artist = "COALESCE(NULLIF(TRIM(t.display_artist), ''), t.album_artist_display)";
     let track_key = artist_key_sql(track_artist);
@@ -331,7 +344,7 @@ pub(crate) fn artist_chart(
                 COUNT(*) AS album_count,
                 SUM(CASE WHEN a.rating_completeness >= {rated_threshold:.9} THEN 1 ELSE 0 END) AS complete_albums,
                 SUM(CASE WHEN {album_charted} THEN 1 ELSE 0 END) AS charted_albums,
-                AVG(a.album_score) AS average_album_score,
+                {average_album_score_sql} AS average_album_score,
                 MAX({album_active}) AS active
             {album_from} {album_where}
             GROUP BY artist_key
@@ -790,6 +803,37 @@ mod tests {
         minimum.min_complete_albums = Some(2);
         let filtered = artist_chart(&conn, minimum, 500).unwrap();
         assert_eq!(names(&filtered), vec!["Alpha"]);
+    }
+
+    #[test]
+    fn score_only_rated_albums_restricts_average_album_score_to_threshold() {
+        let conn = artist_chart_connection();
+        insert_test_album(&conn, "p:1", "Partial Only", "Half", 1995, 3);
+        conn.execute(
+            "UPDATE albums SET rating_completeness = 0.5, album_score = 90 WHERE id = 'p:1'",
+            [],
+        )
+        .unwrap();
+
+        // By default, Alpha averages both a:1 (100% rated, score 100) and a:2 (50% rated, score 50).
+        let all = artist_chart(&conn, request("averageAlbumScore"), 500).unwrap();
+        assert_eq!(row(&all, "Alpha").average_album_score, Some(75.0));
+        assert_eq!(row(&all, "Partial Only").average_album_score, Some(90.0));
+
+        // Restricting Avg score to rated albums (default 100%) excludes a:2 and p:1.
+        let mut strict = request("averageAlbumScore");
+        strict.score_only_rated_albums = true;
+        let strict = artist_chart(&conn, strict, 500).unwrap();
+        assert_eq!(row(&strict, "Alpha").average_album_score, Some(100.0));
+        assert_eq!(row(&strict, "Partial Only").average_album_score, None);
+
+        // Lowering the rated threshold to 50% brings the 50%-rated albums back into the average.
+        let mut loose = request("averageAlbumScore");
+        loose.score_only_rated_albums = true;
+        loose.rated_threshold_percent = Some(50.0);
+        let loose = artist_chart(&conn, loose, 500).unwrap();
+        assert_eq!(row(&loose, "Alpha").average_album_score, Some(75.0));
+        assert_eq!(row(&loose, "Partial Only").average_album_score, Some(90.0));
     }
 
     #[test]

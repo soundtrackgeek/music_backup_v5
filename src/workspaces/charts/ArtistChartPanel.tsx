@@ -5,6 +5,7 @@ import {
   albumChartSourceOptions,
   artistChartMetricLabel,
   artistChartMetricOptions,
+  averageScoreLabel,
   countArtistChartFilters,
   ratedAlbumsLabel,
   singleChartSourceOptions,
@@ -459,6 +460,19 @@ export function ArtistChartPanel({
               />
               <span>Include Various Artists</span>
             </label>
+            <label
+              className="toggle-row"
+              title="Calculate Avg score using only albums meeting the rated album threshold, excluding explicit album ratings on less-rated albums"
+            >
+              <input
+                type="checkbox"
+                checked={request.scoreOnlyRatedAlbums}
+                onChange={(event) =>
+                  onChange({ scoreOnlyRatedAlbums: event.target.checked })
+                }
+              />
+              <span>Avg score from {ratedAlbumsLabel(request)} albums only</span>
+            </label>
           </div>
         </ChartAdvancedControls>
       </section>
@@ -495,7 +509,14 @@ export function ArtistChartPanel({
                   <tr>
                     <th scope="col">#</th>
                     <th scope="col">Artist</th>
-                    {columns.map((column) => (
+                    {columns.map((column) => {
+                      const headerLabel =
+                        column.metric === "completeAlbums"
+                          ? ratedAlbumsLabel(request)
+                          : column.metric === "averageAlbumScore"
+                            ? averageScoreLabel(request)
+                            : column.label;
+                      return (
                       <th
                         scope="col"
                         key={column.metric}
@@ -511,7 +532,7 @@ export function ArtistChartPanel({
                         <button
                           type="button"
                           className="artist-chart-sort"
-                          title={`Sort by ${column.label}`}
+                          title={`Sort by ${headerLabel}`}
                           onClick={() =>
                             onChange(
                               column.metric === metric
@@ -525,9 +546,7 @@ export function ArtistChartPanel({
                             )
                           }
                         >
-                          {column.metric === "completeAlbums"
-                            ? ratedAlbumsLabel(request)
-                            : column.label}
+                          {headerLabel}
                           {column.metric === metric ? (
                             request.direction === "asc" ? (
                               <ArrowUp size={12} />
@@ -537,7 +556,8 @@ export function ArtistChartPanel({
                           ) : null}
                         </button>
                       </th>
-                    ))}
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>

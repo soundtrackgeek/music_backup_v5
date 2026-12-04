@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.231.0] - 2026-12-04
+
+### Added
+
+- Added an **Avg score from 100% rated albums only** toggle under **Charts → Artists → Advanced chart controls** (tracking the configured **Rated album threshold (%)**, default 100%). When enabled, each artist's **Avg score** only averages albums meeting that track-rating completeness threshold—excluding explicit album ratings on partially rated or unrated albums—and updates the column heading (for example **Avg score (100%)**).
+
 ## [0.230.1] - 2026-12-04
 
 ### Fixed

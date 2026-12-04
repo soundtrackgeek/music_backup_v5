@@ -952,6 +952,12 @@ export type ArtistChartRequest = {
 	minCompleteAlbums?: number | null,
 	/**  Hide artists with more rated albums than this. */
 	maxCompleteAlbums?: number | null,
+	/**
+	 *  When true, `average_album_score` only averages albums that meet
+	 *  `rated_threshold_percent` (100% by default), ignoring explicit album
+	 *  ratings on less-rated albums.
+	 */
+	scoreOnlyRatedAlbums?: boolean,
 	includeVariousArtists?: boolean,
 	/**
 	 *  When true, the year range and the excluded years only pick which artists

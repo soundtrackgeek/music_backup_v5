@@ -157,6 +157,29 @@ describe("ArtistChartPanel", () => {
     expect(props.onChange).toHaveBeenCalledWith({ yearsPickArtists: true });
   });
 
+  it("can restrict Avg score to albums meeting the rated album threshold", () => {
+    const props = renderPanel();
+
+    fireEvent.click(
+      screen.getByLabelText("Avg score from 100% rated albums only"),
+    );
+    expect(props.onChange).toHaveBeenCalledWith({ scoreOnlyRatedAlbums: true });
+
+    renderPanel({
+      request: {
+        ...createArtistChartRequest(),
+        ratedThresholdPercent: 80,
+        scoreOnlyRatedAlbums: true,
+      },
+    });
+    expect(
+      screen.getByLabelText("Avg score from 80% rated albums only"),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("columnheader", { name: "Avg score (80%)" }),
+    ).toBeTruthy();
+  });
+
   it("explains an empty chart", () => {
     renderPanel({ response: { ...response, rows: [], total: 0 } });
     expect(screen.getByText("No ranked artists.")).toBeTruthy();
@@ -174,7 +197,8 @@ describe("countArtistChartFilters", () => {
     request.includeVariousArtists = true;
     request.maxAlbums = 3;
     request.maxCompleteAlbums = 0;
+    request.scoreOnlyRatedAlbums = true;
     request.yearsPickArtists = true;
-    expect(countArtistChartFilters(request)).toBe(7);
+    expect(countArtistChartFilters(request)).toBe(8);
   });
 });
