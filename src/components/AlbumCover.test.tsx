@@ -211,4 +211,26 @@ describe("album cover hover preview", () => {
     act(() => vi.advanceTimersByTime(180));
     expect(document.body.querySelector(".album-cover-preview")).toBeNull();
   });
+
+  it("does not leave pending hide timers after the preview provider unmounts", () => {
+    vi.useFakeTimers();
+    const { unmount } = render(
+      <AlbumCoverPreviewProvider>
+        <AlbumCover
+          row={albumRow("album-1", "Actually")}
+          className="cover-mini"
+          previewOnHover
+        />
+      </AlbumCoverPreviewProvider>,
+    );
+
+    const cover = document.body.querySelector(".cover-mini")!;
+    fireEvent.mouseEnter(cover);
+    expect(document.body.querySelector(".album-cover-preview")).toHaveClass(
+      "is-visible",
+    );
+
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

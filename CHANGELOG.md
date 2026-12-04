@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.231.1] - 2026-12-04
+
+### Fixed
+
+- Fixed a hover-preview timer leak in `AlbumCoverPreviewProvider` where child `AlbumCover` unmount cleanups could schedule a hide timeout after the provider had already unmounted, causing occasional post-teardown state updates (and intermittent `ReferenceError: window is not defined` failures in CI test runs).
+
 ## [0.231.0] - 2026-12-04
 
 ### Added

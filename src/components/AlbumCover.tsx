@@ -107,6 +107,7 @@ export function AlbumCoverPreviewProvider({
   children: ReactNode;
 }) {
   const [preview, setPreview] = useState<CoverPreviewState | null>(null);
+  const mountedRef = useRef(true);
   const hideTimerRef = useRef<number | null>(null);
   const removeTimerRef = useRef<number | null>(null);
 
@@ -121,10 +122,19 @@ export function AlbumCoverPreviewProvider({
     }
   }, []);
 
-  useEffect(() => clearPreviewTimers, [clearPreviewTimers]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearPreviewTimers();
+    };
+  }, [clearPreviewTimers]);
 
   const showPreview = useCallback(
     (nextPreview: CoverPreviewRequest) => {
+      if (!mountedRef.current) {
+        return;
+      }
       clearPreviewTimers();
       setPreview({ ...nextPreview, visible: true });
     },
@@ -132,16 +142,25 @@ export function AlbumCoverPreviewProvider({
   );
 
   const hidePreview = useCallback((id: string) => {
+    if (!mountedRef.current) {
+      return;
+    }
     if (hideTimerRef.current !== null) {
       window.clearTimeout(hideTimerRef.current);
     }
     hideTimerRef.current = window.setTimeout(() => {
       hideTimerRef.current = null;
+      if (!mountedRef.current) {
+        return;
+      }
       setPreview((current) =>
         current?.id === id ? { ...current, visible: false } : current,
       );
       removeTimerRef.current = window.setTimeout(() => {
         removeTimerRef.current = null;
+        if (!mountedRef.current) {
+          return;
+        }
         setPreview((current) => (current?.id === id ? null : current));
       }, COVER_PREVIEW_EXIT_DURATION);
     }, COVER_PREVIEW_HIDE_DELAY);
@@ -307,7 +326,10 @@ export function AlbumCover({
 
   useEffect(
     () => () => {
-      coverPreview?.hidePreview(previewId);
+      if (previewActiveRef.current) {
+        previewActiveRef.current = false;
+        coverPreview?.hidePreview(previewId);
+      }
     },
     [coverPreview, previewId],
   );
