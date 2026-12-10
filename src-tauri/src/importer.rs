@@ -5633,7 +5633,7 @@ pub(crate) fn calculate_album_score(
     } else {
         0.0
     };
-    base + (loved_ratio * loved.ln_1p() * 30.0)
+    base + (loved_ratio.sqrt() * loved.ln_1p() * 15.0)
 }
 
 fn create_backup(
@@ -7313,7 +7313,7 @@ mod tests {
         assert_eq!(album.1, 1);
         assert_eq!(album.2, Some(2009));
         assert_eq!(album.3, Some(90));
-        let expected_score = 4.5 + 1.0_f64.ln_1p() * 30.0;
+        let expected_score = 4.5 + 1.0_f64.ln_1p() * 15.0;
         assert!((album.4.expect("updated album score") - expected_score).abs() < 1e-9);
         assert_eq!(album.5, import_run_id);
 
@@ -8691,7 +8691,7 @@ mod tests {
             final_album
                 .album_score
                 .map(|score| (score * 1000.0).round() / 1000.0),
-            Some(13.24)
+            Some(14.018)
         );
     }
 

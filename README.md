@@ -1226,7 +1226,7 @@ npm run security:check
 - Only exact `Love = "L"` counts as loved.
 - Track ratings must be whole-number values from `0` to `5`, including whole-number decimals such as `5.0`.
 - Track ratings are normalized to the `0-100` album-rating scale.
-- Album Score uses `((effective_album_rating * 0.5) + (ae_ratio * 100) + (tmoe_minutes * 0.3)) / 10 + (loved_tracks / total_tracks) * ln(1 + loved_tracks) * 30` whenever an effective album rating is present.
+- Album Score uses `((effective_album_rating * 0.5) + (ae_ratio * 100) + (tmoe_minutes * 0.3)) / 10 + sqrt(loved_tracks / total_tracks) * ln(1 + loved_tracks) * 15` whenever an effective album rating is present.
 - If MusicBee `Album Rating` is missing or `-1`, fully rated albums get a calculated album rating from normalized track ratings.
 
 Albums sidebar **Remove Album** moves the complete album folder to `D:\MUSIC_NOT_ALBUMS\`, verifies the copy, removes the album through Music Library’s transactional importer, and cleans the source only after commit. The current Albums view immediately removes the row and refreshes. A confirmation shows the destination; collisions and changed sources are rejected, and cleanup warnings retain recovery information. The destination outside D:\MUSIC requires Music Library 0.150.7 or newer. Aurora 0.26.7 also exposes Remove Album in expanded album details and rejects old-destination previews.

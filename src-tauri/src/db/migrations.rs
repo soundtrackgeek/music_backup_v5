@@ -14,7 +14,7 @@
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
-pub(super) const LATEST_SCHEMA_VERSION: i32 = 75;
+pub(super) const LATEST_SCHEMA_VERSION: i32 = 76;
 
 type StepFn = fn(&Connection) -> Result<()>;
 type VerifyFn = fn(&Connection) -> Result<bool>;
@@ -239,6 +239,12 @@ const MIGRATIONS: &[Migration] = &[
         up: crate::tmdb::recheck_reissue_year_matches,
         verify: Some(phase_seventy_three_schema_exists),
     },
+    Migration {
+        version: 76,
+        description: "recalculate album scores with sqrt-density x log-volume formula",
+        up: recalculate_album_scores_density_log,
+        verify: Some(phase_seventy_three_schema_exists),
+    },
 ];
 
 fn recalculate_album_scores_density_log(conn: &Connection) -> Result<()> {
@@ -286,6 +292,16 @@ fn recalculate_album_scores_density_log(conn: &Connection) -> Result<()> {
                 .execute(params![score, id])
                 .context("Could not update recalculated album score")?;
         }
+    }
+
+    if super::schema_table_exists(conn, "rating_snapshots")? {
+        conn.execute(
+            "UPDATE rating_snapshots
+             SET average_album_score = (SELECT AVG(album_score) FROM albums)
+             WHERE id = (SELECT MAX(id) FROM rating_snapshots)",
+            [],
+        )
+        .context("Could not update latest rating snapshot average_album_score")?;
     }
 
     Ok(())
@@ -2552,7 +2568,55 @@ mod tests {
         let score: f64 = conn
             .query_row("SELECT album_score FROM albums WHERE id = 'alb:1'", [], |row| row.get(0))
             .expect("read recalculated album_score");
-        assert_eq!((score * 1000.0).round() / 1000.0, 13.24);
+        assert_eq!((score * 1000.0).round() / 1000.0, 14.018);
+        assert_eq!(stored_version(&conn), LATEST_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migration_seventy_six_recalculates_album_scores_with_sqrt_density_formula() {
+        let conn = Connection::open_in_memory().expect("open in-memory database");
+        configure(&conn).expect("configure database");
+        migrate(&conn).expect("initial migration");
+        conn.execute_batch(
+            "INSERT INTO import_runs (id, source_path, started_at, completed_at, status, track_rows, album_count)
+             VALUES (1, 'library.tsv', '2026-12-10', '2026-12-10', 'completed', 10, 1);
+             INSERT INTO albums (
+                 id, import_run_id, album, album_artist_display,
+                 total_tracks, rated_tracks, rating_completeness, total_seconds,
+                 loved_tracks, tmoe_seconds, ae_ratio,
+                 album_rating, calculated_album_rating, effective_album_rating, album_score
+             ) VALUES (
+                 'alb:1', 1, 'Album', 'Artist',
+                 10, 10, 1.0, 2820,
+                 2, 840, 840.0 / 2820.0,
+                 65, 65, 65, 13.24
+             );
+             INSERT INTO rating_snapshots (
+                 import_run_id, created_at, track_count, album_count, rated_tracks,
+                 unrated_tracks, fully_rated_albums, partially_rated_albums,
+                 unrated_albums, albums_with_effective_rating, average_album_rating,
+                 average_album_score
+             ) VALUES (
+                 1, '2026-12-10T00:00:00Z', 10, 1, 10, 0, 1, 0, 0, 1, 65.0, 13.24
+             );
+             PRAGMA user_version = 75;",
+        )
+        .expect("seed schema 75 album with previous formula score");
+
+        migrate(&conn).expect("upgrade from schema 75 to 76");
+
+        let score: f64 = conn
+            .query_row("SELECT album_score FROM albums WHERE id = 'alb:1'", [], |row| row.get(0))
+            .expect("read recalculated album_score");
+        let snapshot_avg: f64 = conn
+            .query_row(
+                "SELECT average_album_score FROM rating_snapshots ORDER BY id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read recalculated snapshot average_album_score");
+        assert_eq!((score * 1000.0).round() / 1000.0, 14.018);
+        assert_eq!((snapshot_avg * 1000.0).round() / 1000.0, 14.018);
         assert_eq!(stored_version(&conn), LATEST_SCHEMA_VERSION);
     }
 }

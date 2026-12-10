@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.232.0] - 2026-12-10
+
+### Changed
+
+- Updated the **Album Score** formula to use damped square-root loved density (`sqrt(loved_tracks / total_tracks) * ln(1 + loved_tracks) * 15` instead of `(loved_tracks / total_tracks) * ln(1 + loved_tracks) * 30`), balancing tighter short-tracklist releases against expanded film scores and multi-disc albums across Scores, Non-Scores, and Soundtracks.
+- Added database migration **v76** to automatically recalculate saved `album_score` values (and update the latest `rating_snapshots.average_album_score`) with the new formula on startup.
+
 ## [0.231.1] - 2026-12-04
 
 ### Fixed
