@@ -67,6 +67,7 @@ export function createArtistChartRequest(): ArtistChartRequest {
     scoreOnlyRatedAlbums: false,
     includeVariousArtists: false,
     yearsPickArtists: false,
+    separateArtists: false,
     limit: 100,
     offset: 0,
   };
@@ -103,6 +104,7 @@ export function countArtistChartFilters(request: ArtistChartRequest) {
     request.scoreOnlyRatedAlbums,
     request.includeVariousArtists,
     request.yearsPickArtists,
+    request.separateArtists,
     !sameSources(request.albumChartSources, defaults.albumChartSources),
     !sameSources(request.singleChartSources, defaults.singleChartSources),
   ].filter(Boolean).length;

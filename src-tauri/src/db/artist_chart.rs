@@ -10,6 +10,7 @@
 
 use super::search::{build_where_clause, browse_from_clause, escape_like};
 use super::*;
+use crate::identity::artist_key;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const ARTIST_CHART_METRICS: [&str; 10] = [
@@ -80,6 +81,11 @@ pub struct ArtistChartRequest {
     /// whole career, so a rated album from another decade still counts.
     #[serde(default)]
     pub years_pick_artists: bool,
+    /// When true, collaborating artist credits (separated by `&`, `and`, `,`,
+    /// `;`, or whitespace-adjacent `/` / `+`) are split so each individual
+    /// artist receives the credit's albums, tracks, chart hits, and scores.
+    #[serde(default)]
+    pub separate_artists: bool,
     #[serde(default = "default_artist_chart_limit")]
     pub limit: u32,
     #[serde(default)]
@@ -106,6 +112,7 @@ impl Default for ArtistChartRequest {
             score_only_rated_albums: false,
             include_various_artists: false,
             years_pick_artists: false,
+            separate_artists: false,
             limit: default_artist_chart_limit(),
             offset: 0,
         }
@@ -218,6 +225,9 @@ pub(crate) fn artist_chart(
         not_played_within_days: None,
         ..request.filters.clone()
     };
+    if request.separate_artists {
+        clear_artist_metadata_filters(&mut stats_filters);
+    }
     let (stats_excluded_from, stats_excluded_to) = if years_pick_artists {
         stats_filters.year_from = None;
         stats_filters.year_to = None;
@@ -251,13 +261,12 @@ pub(crate) fn artist_chart(
         .clamp(1.0, 100.0)
         / 100.0
         - 1e-9;
-    let average_album_score_sql = if request.score_only_rated_albums {
-        format!(
-            "AVG(CASE WHEN a.rating_completeness >= {rated_threshold:.9} THEN a.album_score END)"
-        )
+    let score_expr = if request.score_only_rated_albums {
+        format!("CASE WHEN a.rating_completeness >= {rated_threshold:.9} THEN a.album_score END")
     } else {
-        "AVG(a.album_score)".to_string()
+        "a.album_score".to_string()
     };
+    let average_album_score_sql = format!("AVG({score_expr})");
     let album_key = catalog_artist_key_sql("a.album_artist_display");
     let track_artist = "COALESCE(NULLIF(TRIM(t.display_artist), ''), t.album_artist_display)";
     let track_key = artist_key_sql(track_artist);
@@ -334,6 +343,53 @@ pub(crate) fn artist_chart(
     let track_from = format!(
         "FROM tracks t LEFT JOIN albums a ON a.id = t.album_id LEFT JOIN album_covers c ON c.album_id = t.album_id LEFT JOIN musicbrainz_artist_origin_countries origin ON origin.local_artist_key = {track_key} LEFT JOIN musicbrainz_artist_infos info ON info.local_artist_key = {track_key} LEFT JOIN music_doctor_track_quality q ON q.file_path = t.file_path AND q.filename = t.filename LEFT JOIN music_doctor_album_quality aq ON aq.album_id = a.id"
     );
+
+    if request.separate_artists {
+        let album_sql = format!(
+            "SELECT
+                {album_key} AS artist_key,
+                COALESCE(MIN(NULLIF(TRIM(a.album_artist_display), '')), 'Unknown Artist') AS artist_name,
+                COUNT(*) AS album_count,
+                SUM(CASE WHEN a.rating_completeness >= {rated_threshold:.9} THEN 1 ELSE 0 END) AS complete_albums,
+                SUM(CASE WHEN {album_charted} THEN 1 ELSE 0 END) AS charted_albums,
+                COALESCE(SUM({score_expr}), 0.0) AS score_sum,
+                COUNT({score_expr}) AS score_count,
+                MAX({album_active}) AS active
+            {album_from} {album_where}
+            GROUP BY artist_key"
+        );
+        let track_sql = format!(
+            "SELECT
+                {track_key} AS artist_key,
+                COALESCE(MIN(NULLIF(TRIM({track_artist}), '')), 'Unknown Artist') AS artist_name,
+                COUNT(*) AS track_count,
+                SUM(CASE WHEN t.normalized_rating >= 100 THEN 1 ELSE 0 END) AS five_star_tracks,
+                SUM(CASE WHEN t.love = 'L' THEN 1 ELSE 0 END) AS loved_tracks,
+                SUM(CASE WHEN {track_charted} THEN 1 ELSE 0 END) AS charted_tracks,
+                {play_total} AS play_count,
+                {last_played} AS last_played,
+                MAX({track_active}) AS active
+            {track_from}{track_history} {track_where}
+            GROUP BY artist_key"
+        );
+        let mut full_track_values = track_select_values;
+        full_track_values.extend(track_values);
+        return artist_chart_separated(
+            conn,
+            &request,
+            metric,
+            order_column,
+            direction == "ASC",
+            limit,
+            offset,
+            years_pick_artists,
+            history_requested,
+            &album_sql,
+            &album_values,
+            &track_sql,
+            &full_track_values,
+        );
+    }
 
     let cte = format!(
         "
@@ -512,6 +568,489 @@ fn metric_column(metric: &str) -> Option<&'static str> {
         "playCount" => "play_count",
         "lastPlayed" => "last_played",
         _ => return None,
+    })
+}
+
+#[derive(Debug, Default)]
+struct CombinedArtistStats {
+    artist_key: String,
+    artist_name: String,
+    has_solo_name: bool,
+    album_count: i64,
+    track_count: i64,
+    five_star_tracks: i64,
+    loved_tracks: i64,
+    charted_albums: i64,
+    charted_tracks: i64,
+    complete_albums: i64,
+    score_sum: f64,
+    score_count: i64,
+    play_count: Option<i64>,
+    last_played_at: Option<i64>,
+    active: bool,
+}
+
+impl CombinedArtistStats {
+    fn average_album_score(&self) -> Option<f64> {
+        (self.score_count > 0).then(|| self.score_sum / self.score_count as f64)
+    }
+
+    fn apply_name(&mut self, name: String, is_solo: bool) {
+        if self.artist_name.is_empty()
+            || (is_solo && !self.has_solo_name)
+            || (is_solo == self.has_solo_name && name < self.artist_name)
+        {
+            self.artist_name = name;
+            self.has_solo_name = is_solo;
+        }
+    }
+}
+
+/// Split a collaborating artist credit into individual display names while
+/// preserving each artist's original spelling and case.
+///
+/// Splits on `&`, `,`, `;`, whitespace-adjacent `/` or `+`, and the standalone
+/// word `and` (case-insensitive). Empty parts and duplicate artist keys within
+/// the same credit are removed.
+pub(crate) fn split_artist_names(value: &str) -> Vec<String> {
+    let chars: Vec<char> = value.chars().collect();
+    let mut raw_segments = Vec::new();
+    let mut current = String::new();
+    for (index, &ch) in chars.iter().enumerate() {
+        let prev_ws = index > 0 && chars[index - 1].is_whitespace();
+        let next_ws = index + 1 < chars.len() && chars[index + 1].is_whitespace();
+        let is_delim = matches!(ch, '&' | ',' | ';')
+            || (matches!(ch, '/' | '+') && (prev_ws || next_ws));
+        if is_delim {
+            raw_segments.push(std::mem::take(&mut current));
+        } else {
+            current.push(ch);
+        }
+    }
+    raw_segments.push(current);
+
+    let mut names = Vec::new();
+    let mut seen_keys = std::collections::HashSet::new();
+    for segment in raw_segments {
+        let words: Vec<&str> = segment.split_whitespace().collect();
+        if words.is_empty() {
+            continue;
+        }
+        let mut start = 0;
+        // Oxford comma form: "A, B, and C" leaves a leading "and" after the comma.
+        if !names.is_empty() && words[0].eq_ignore_ascii_case("and") && words.len() > 1 {
+            start = 1;
+        }
+        for index in start..words.len() {
+            if words[index].eq_ignore_ascii_case("and")
+                && start < index
+                && index + 1 < words.len()
+            {
+                push_split_artist(&words[start..index], &mut names, &mut seen_keys);
+                start = index + 1;
+            }
+        }
+        push_split_artist(&words[start..], &mut names, &mut seen_keys);
+    }
+    names
+}
+
+fn push_split_artist(
+    words: &[&str],
+    names: &mut Vec<String>,
+    seen_keys: &mut std::collections::HashSet<String>,
+) {
+    if words.is_empty() {
+        return;
+    }
+    let name = words.join(" ");
+    let key = artist_key(&name);
+    if !name.is_empty() && seen_keys.insert(key) {
+        names.push(name);
+    }
+}
+
+fn split_artist_targets(raw_key: &str, raw_name: &str) -> Vec<(String, String, bool)> {
+    let names = split_artist_names(raw_name);
+    if names.is_empty() {
+        vec![(raw_key.to_string(), raw_name.to_string(), true)]
+    } else if names.len() == 1 && artist_key(&names[0]) == artist_key(raw_name) {
+        vec![(raw_key.to_string(), names.into_iter().next().unwrap(), true)]
+    } else {
+        names
+            .into_iter()
+            .map(|name| (artist_key(&name), name, false))
+            .collect()
+    }
+}
+
+fn clear_artist_metadata_filters(filters: &mut BrowseFilters) {
+    filters.origin_country_codes.clear();
+    filters.excluded_origin_country_codes.clear();
+    filters.missing_origin_country = false;
+    filters.artist_type.clear();
+    filters.artist_gender.clear();
+    filters.artist_born_year_from = None;
+    filters.artist_born_year_to = None;
+    filters.artist_died = false;
+    filters.artist_died_year_from = None;
+    filters.artist_died_year_to = None;
+    filters.artist_founded_year_from = None;
+    filters.artist_founded_year_to = None;
+    filters.artist_dissolved = false;
+    filters.artist_dissolved_year_from = None;
+    filters.artist_dissolved_year_to = None;
+}
+
+fn filter_keys_by_artist_metadata(
+    conn: &Connection,
+    keys: &[String],
+    filters: &BrowseFilters,
+) -> Result<Option<std::collections::HashSet<String>>> {
+    let mut conditions = Vec::new();
+    let mut values: Vec<Value> = Vec::new();
+    super::search::add_origin_country_conditions(
+        &mut conditions,
+        &mut values,
+        &filters.origin_country_codes,
+        &filters.excluded_origin_country_codes,
+        filters.missing_origin_country,
+    );
+    super::search::add_artist_info_conditions(&mut conditions, &mut values, filters);
+    if conditions.is_empty() {
+        return Ok(None);
+    }
+    if keys.is_empty() {
+        return Ok(Some(std::collections::HashSet::new()));
+    }
+    let keys_json = serde_json::to_string(keys)?;
+    let mut params = Vec::with_capacity(values.len() + 1);
+    params.push(Value::Text(keys_json));
+    params.extend(values);
+    let sql = format!(
+        "SELECT k.value
+         FROM json_each(?) k
+         LEFT JOIN musicbrainz_artist_origin_countries origin ON origin.local_artist_key = k.value
+         LEFT JOIN musicbrainz_artist_infos info ON info.local_artist_key = k.value
+         WHERE {}",
+        conditions.join(" AND ")
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let allowed = stmt
+        .query_map(params_from_iter(params.iter()), |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<std::collections::HashSet<_>>>()
+        .context("Could not filter separated artists by artist metadata")?;
+    Ok(Some(allowed))
+}
+
+fn matches_listening_filters(
+    entry: &CombinedArtistStats,
+    filters: &BrowseFilters,
+    now_utc: i64,
+) -> bool {
+    let plays = entry.play_count.unwrap_or(0);
+    if let Some(min) = filters.play_count_min {
+        if plays < min.max(0) {
+            return false;
+        }
+    }
+    if let Some(max) = filters.play_count_max {
+        if plays > max.max(0) {
+            return false;
+        }
+    }
+    if let Some(day) = filters
+        .last_played_from
+        .as_deref()
+        .and_then(|value| chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok())
+    {
+        let start = day
+            .and_hms_opt(0, 0, 0)
+            .map(|dt| dt.and_utc().timestamp())
+            .unwrap_or(0);
+        if entry.last_played_at.is_none_or(|ts| ts < start) {
+            return false;
+        }
+    }
+    if let Some(day) = filters
+        .last_played_to
+        .as_deref()
+        .and_then(|value| chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok())
+    {
+        let end = day
+            .succ_opt()
+            .and_then(|next| next.and_hms_opt(0, 0, 0))
+            .map(|dt| dt.and_utc().timestamp())
+            .unwrap_or(i64::MAX);
+        if entry.last_played_at.is_none_or(|ts| ts >= end) {
+            return false;
+        }
+    }
+    if let Some(days) = filters.not_played_within_days {
+        let cutoff = now_utc - i64::from(days) * 86_400;
+        if entry.last_played_at.is_some_and(|ts| ts >= cutoff) {
+            return false;
+        }
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn artist_chart_separated(
+    conn: &Connection,
+    request: &ArtistChartRequest,
+    metric: String,
+    order_column: &str,
+    ascending: bool,
+    limit: u32,
+    offset: u32,
+    years_pick_artists: bool,
+    history_requested: bool,
+    album_sql: &str,
+    album_values: &[Value],
+    track_sql: &str,
+    track_values: &[Value],
+) -> Result<ArtistChartResponse> {
+    let mut combined: std::collections::HashMap<String, CombinedArtistStats> =
+        std::collections::HashMap::new();
+
+    {
+        let mut stmt = conn.prepare(album_sql)?;
+        let rows = stmt.query_map(params_from_iter(album_values.iter()), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, f64>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, i64>(7)? != 0,
+            ))
+        })?;
+        for row in rows {
+            let (raw_key, raw_name, albums, complete, charted, score_sum, score_count, active) =
+                row.context("Could not load album stats for separated artist chart")?;
+            for (key, name, is_solo) in split_artist_targets(&raw_key, &raw_name) {
+                let entry = combined
+                    .entry(key.clone())
+                    .or_insert_with(|| CombinedArtistStats {
+                        artist_key: key,
+                        ..Default::default()
+                    });
+                entry.apply_name(name, is_solo);
+                entry.album_count += albums;
+                entry.complete_albums += complete;
+                entry.charted_albums += charted;
+                entry.score_sum += score_sum;
+                entry.score_count += score_count;
+                entry.active |= active;
+            }
+        }
+    }
+
+    {
+        let mut stmt = conn.prepare(track_sql)?;
+        let rows = stmt.query_map(params_from_iter(track_values.iter()), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, Option<i64>>(6)?,
+                row.get::<_, Option<i64>>(7)?,
+                row.get::<_, i64>(8)? != 0,
+            ))
+        })?;
+        for row in rows {
+            let (
+                raw_key,
+                raw_name,
+                tracks,
+                five_star,
+                loved,
+                charted,
+                play_count,
+                last_played,
+                active,
+            ) = row.context("Could not load track stats for separated artist chart")?;
+            for (key, name, is_solo) in split_artist_targets(&raw_key, &raw_name) {
+                let entry = combined
+                    .entry(key.clone())
+                    .or_insert_with(|| CombinedArtistStats {
+                        artist_key: key,
+                        ..Default::default()
+                    });
+                entry.apply_name(name, is_solo);
+                entry.track_count += tracks;
+                entry.five_star_tracks += five_star;
+                entry.loved_tracks += loved;
+                entry.charted_tracks += charted;
+                if history_requested {
+                    entry.play_count =
+                        Some(entry.play_count.unwrap_or(0) + play_count.unwrap_or(0));
+                    entry.last_played_at = match (entry.last_played_at, last_played) {
+                        (Some(left), Some(right)) => Some(left.max(right)),
+                        (left, right) => left.or(right),
+                    };
+                }
+                entry.active |= active;
+            }
+        }
+    }
+
+    let search = request.search_text.trim().to_lowercase();
+    let min_albums = request.min_albums.filter(|value| *value > 0);
+    let max_albums = request.max_albums.filter(|value| *value >= 0);
+    let min_complete = request.min_complete_albums.filter(|value| *value > 0);
+    let max_complete = request.max_complete_albums.filter(|value| *value >= 0);
+    let now_utc = chrono::Utc::now().timestamp();
+
+    let mut items: Vec<CombinedArtistStats> = combined
+        .into_values()
+        .filter(|entry| {
+            if years_pick_artists && !entry.active {
+                return false;
+            }
+            if !search.is_empty() && !entry.artist_name.to_lowercase().contains(&search) {
+                return false;
+            }
+            if let Some(min) = min_albums {
+                if entry.album_count < min {
+                    return false;
+                }
+            }
+            if let Some(max) = max_albums {
+                if entry.album_count > max {
+                    return false;
+                }
+            }
+            if let Some(min) = min_complete {
+                if entry.complete_albums < min {
+                    return false;
+                }
+            }
+            if let Some(max) = max_complete {
+                if entry.complete_albums > max {
+                    return false;
+                }
+            }
+            if !request.include_various_artists
+                && matches!(
+                    entry.artist_name.trim().to_lowercase().as_str(),
+                    "various artists" | "various" | "va" | "v.a."
+                )
+            {
+                return false;
+            }
+            if history_requested && !matches_listening_filters(entry, &request.filters, now_utc) {
+                return false;
+            }
+            true
+        })
+        .collect();
+
+    let candidate_keys: Vec<String> = items.iter().map(|entry| entry.artist_key.clone()).collect();
+    if let Some(allowed) =
+        filter_keys_by_artist_metadata(conn, &candidate_keys, &request.filters)?
+    {
+        items.retain(|entry| allowed.contains(&entry.artist_key));
+    }
+
+    let compare_opt_i64 = |a: Option<i64>, b: Option<i64>| match (a, b) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (Some(x), Some(y)) => {
+            if ascending {
+                x.cmp(&y)
+            } else {
+                y.cmp(&x)
+            }
+        }
+    };
+    let compare_i64 = |x: i64, y: i64| {
+        if ascending {
+            x.cmp(&y)
+        } else {
+            y.cmp(&x)
+        }
+    };
+
+    items.sort_by(|left, right| {
+        let primary = match order_column {
+            "album_count" => compare_i64(left.album_count, right.album_count),
+            "track_count" => compare_i64(left.track_count, right.track_count),
+            "five_star_tracks" => compare_i64(left.five_star_tracks, right.five_star_tracks),
+            "loved_tracks" => compare_i64(left.loved_tracks, right.loved_tracks),
+            "charted_albums" => compare_i64(left.charted_albums, right.charted_albums),
+            "charted_tracks" => compare_i64(left.charted_tracks, right.charted_tracks),
+            "complete_albums" => compare_i64(left.complete_albums, right.complete_albums),
+            "average_album_score" => match (left.average_album_score(), right.average_album_score())
+            {
+                (None, None) => std::cmp::Ordering::Equal,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (Some(x), Some(y)) => {
+                    let ord = x.total_cmp(&y);
+                    if ascending { ord } else { ord.reverse() }
+                }
+            },
+            "play_count" => compare_i64(
+                left.play_count.unwrap_or(0),
+                right.play_count.unwrap_or(0),
+            ),
+            "last_played" => compare_opt_i64(left.last_played_at, right.last_played_at),
+            _ => std::cmp::Ordering::Equal,
+        };
+        primary
+            .then_with(|| right.album_count.cmp(&left.album_count))
+            .then_with(|| right.track_count.cmp(&left.track_count))
+            .then_with(|| {
+                left.artist_name
+                    .to_lowercase()
+                    .cmp(&right.artist_name.to_lowercase())
+            })
+    });
+
+    let total = items.len() as i64;
+    let rows = items
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .enumerate()
+        .map(|(index, entry)| {
+            let average_album_score = entry.average_album_score();
+            ArtistChartRow {
+                rank: i64::from(offset) + index as i64 + 1,
+                artist_key: entry.artist_key,
+                average_album_score,
+                artist_name: entry.artist_name,
+                album_count: entry.album_count,
+                track_count: entry.track_count,
+                five_star_tracks: entry.five_star_tracks,
+                loved_tracks: entry.loved_tracks,
+                charted_albums: entry.charted_albums,
+                charted_tracks: entry.charted_tracks,
+                complete_albums: entry.complete_albums,
+                play_count: entry
+                    .play_count
+                    .or_else(|| history_requested.then_some(0)),
+                last_played_at: entry.last_played_at,
+            }
+        })
+        .collect();
+
+    Ok(ArtistChartResponse {
+        metric,
+        rows,
+        total,
+        limit,
+        offset,
     })
 }
 
@@ -948,5 +1487,197 @@ mod tests {
         assert_eq!(names(&artist_chart(&conn, people, 500).unwrap()), vec!["Alpha"]);
 
         assert!(artist_chart(&conn, request("nonsense"), 500).is_err());
+    }
+
+    #[test]
+    fn split_artist_names_handles_all_collaboration_separators() {
+        assert_eq!(
+            split_artist_names("Brian Tyler & Breton Vivian"),
+            vec!["Brian Tyler", "Breton Vivian"]
+        );
+        assert_eq!(
+            split_artist_names("Harold Faltermeyer, Hans Zimmer & Lorne Balfe"),
+            vec!["Harold Faltermeyer", "Hans Zimmer", "Lorne Balfe"]
+        );
+        assert_eq!(
+            split_artist_names("Mahito Yokota, Toru Minegishi, Yasuaki Iwata & Koji Kondo"),
+            vec!["Mahito Yokota", "Toru Minegishi", "Yasuaki Iwata", "Koji Kondo"]
+        );
+        assert_eq!(
+            split_artist_names("Felix Erskine And Lukas Burton"),
+            vec!["Felix Erskine", "Lukas Burton"]
+        );
+        assert_eq!(
+            split_artist_names("Leopold Ross; Nick Chuba"),
+            vec!["Leopold Ross", "Nick Chuba"]
+        );
+        assert_eq!(
+            split_artist_names("A, B, and C"),
+            vec!["A", "B", "C"]
+        );
+        assert_eq!(
+            split_artist_names("A, B, & C"),
+            vec!["A", "B", "C"]
+        );
+        assert_eq!(split_artist_names("DAVE/ TEMS"), vec!["DAVE", "TEMS"]);
+        assert_eq!(
+            split_artist_names("Queen + David Bowie"),
+            vec!["Queen", "David Bowie"]
+        );
+        assert_eq!(split_artist_names("AC/DC"), vec!["AC/DC"]);
+        assert_eq!(
+            split_artist_names("And You Will Know Us by the Trail of Dead"),
+            vec!["And You Will Know Us by the Trail of Dead"]
+        );
+        assert_eq!(
+            split_artist_names("Brian Tyler & brian tyler"),
+            vec!["Brian Tyler"]
+        );
+        assert!(split_artist_names("   ").is_empty());
+    }
+
+    #[test]
+    fn separate_artists_merges_collaborations_into_individual_artists() {
+        let conn = seeded_connection();
+        insert_test_album(&conn, "bt:1", "Brian Tyler", "Solo", 2015, 2);
+        insert_test_album(
+            &conn,
+            "bt:2",
+            "Brian Tyler & Breton Vivian",
+            "Collab",
+            2020,
+            2,
+        );
+        insert_test_album(
+            &conn,
+            "hz:1",
+            "Harold Faltermeyer, Hans Zimmer & Lorne Balfe",
+            "Top Gun",
+            2022,
+            1,
+        );
+        insert_test_album(
+            &conn,
+            "mk:1",
+            "Mahito Yokota, Toru Minegishi, Yasuaki Iwata & Koji Kondo",
+            "Mario",
+            2017,
+            1,
+        );
+        insert_test_album(
+            &conn,
+            "fl:1",
+            "Felix Erskine And Lukas Burton",
+            "Score",
+            2021,
+            1,
+        );
+        insert_test_album(
+            &conn,
+            "ln:1",
+            "Leopold Ross; Nick Chuba",
+            "Shogun",
+            2024,
+            1,
+        );
+        insert_test_album(&conn, "dup:1", "Brian Tyler & brian tyler", "Dup", 2019, 1);
+
+        conn.execute_batch(
+            "UPDATE albums SET album_score = 80, rating_completeness = 1.0, billboard_rank = 10 WHERE id = 'bt:1';
+             UPDATE albums SET album_score = 100, rating_completeness = 0.5 WHERE id = 'bt:2';
+             UPDATE albums SET album_score = 60, rating_completeness = 1.0 WHERE id = 'dup:1';",
+        )
+        .unwrap();
+        for (album, artist, title, rating, love) in [
+            ("bt:1", "Brian Tyler", "T1", 100, "L"),
+            ("bt:2", "Brian Tyler & Breton Vivian", "T2", 100, ""),
+            ("ln:1", "Leopold Ross; Nick Chuba", "T3", 80, "L"),
+        ] {
+            conn.execute(
+                "INSERT INTO tracks (
+                    import_run_id, album_id, album_unique_id, display_artist,
+                    album_artist_display, album, title, canonical_genre, genre_normalized,
+                    love, normalized_rating, year, release_year, time_seconds,
+                    file_path, filename, row_hash
+                ) SELECT 1, id, album_unique_id, ?2, ?2, album, ?3, canonical_genre,
+                    genre_normalized, ?4, ?5, year, release_year, 200,
+                    'D:\\Music', ?3 || '.mp3', ?3 FROM albums WHERE id = ?1",
+                params![album, artist, title, love, rating],
+            )
+            .unwrap();
+        }
+
+        // Default leaves collaborations unsplit.
+        let unsplit = artist_chart(&conn, request("albums"), 500).unwrap();
+        assert_eq!(row(&unsplit, "Brian Tyler").album_count, 1);
+        assert_eq!(row(&unsplit, "Brian Tyler & Breton Vivian").album_count, 1);
+
+        // Separating artists merges solo + collab + duplicate-free credit.
+        let mut sep = request("albums");
+        sep.separate_artists = true;
+        let result = artist_chart(&conn, sep, 500).unwrap();
+        let bt = row(&result, "Brian Tyler");
+        assert_eq!(bt.album_count, 3);
+        assert_eq!(bt.complete_albums, 2);
+        assert_eq!(bt.charted_albums, 1);
+        assert_eq!(bt.track_count, 2);
+        assert_eq!(bt.five_star_tracks, 2);
+        assert_eq!(bt.loved_tracks, 1);
+        assert_eq!(bt.average_album_score, Some(80.0));
+
+        let bv = row(&result, "Breton Vivian");
+        assert_eq!(bv.album_count, 1);
+        assert_eq!(bv.track_count, 1);
+        assert_eq!(bv.average_album_score, Some(100.0));
+
+        for name in [
+            "Harold Faltermeyer",
+            "Hans Zimmer",
+            "Lorne Balfe",
+            "Mahito Yokota",
+            "Toru Minegishi",
+            "Yasuaki Iwata",
+            "Koji Kondo",
+            "Felix Erskine",
+            "Lukas Burton",
+            "Leopold Ross",
+            "Nick Chuba",
+        ] {
+            assert_eq!(row(&result, name).album_count, 1, "{name}");
+        }
+        assert_eq!(row(&result, "Leopold Ross").loved_tracks, 1);
+        assert_eq!(row(&result, "Nick Chuba").loved_tracks, 1);
+        assert!(
+            !names(&result).contains(&"Brian Tyler & Breton Vivian"),
+            "collab entry should be split"
+        );
+
+        // score_only_rated_albums excludes bt:2 (50% rated) from Brian Tyler's average.
+        let mut rated_only = request("averageAlbumScore");
+        rated_only.separate_artists = true;
+        rated_only.score_only_rated_albums = true;
+        let rated_result = artist_chart(&conn, rated_only, 500).unwrap();
+        assert_eq!(row(&rated_result, "Brian Tyler").average_album_score, Some(70.0));
+        assert_eq!(row(&rated_result, "Breton Vivian").average_album_score, None);
+
+        // Artist metadata filters evaluate each separated artist individually.
+        insert_test_artist_info(&conn, "Brian Tyler", "Person", Some("male"), Some(1972), None, false);
+        let mut people = request("albums");
+        people.separate_artists = true;
+        people.filters.artist_type = "person".to_string();
+        let people_result = artist_chart(&conn, people, 500).unwrap();
+        assert_eq!(names(&people_result), vec!["Brian Tyler"]);
+        assert_eq!(row(&people_result, "Brian Tyler").album_count, 3);
+
+        // years_pick_artists marks split artists active when their collab falls in range.
+        let mut career = request("albums");
+        career.separate_artists = true;
+        career.years_pick_artists = true;
+        career.filters.year_from = Some(2020);
+        career.filters.year_to = Some(2020);
+        let career_result = artist_chart(&conn, career, 500).unwrap();
+        assert_eq!(row(&career_result, "Brian Tyler").album_count, 3);
+        assert_eq!(row(&career_result, "Breton Vivian").album_count, 1);
+        assert!(!names(&career_result).contains(&"Hans Zimmer"));
     }
 }

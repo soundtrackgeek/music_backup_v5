@@ -157,6 +157,13 @@ describe("ArtistChartPanel", () => {
     expect(props.onChange).toHaveBeenCalledWith({ yearsPickArtists: true });
   });
 
+  it("can separate collaborating artist credits into individual artists", () => {
+    const props = renderPanel();
+
+    fireEvent.click(screen.getByLabelText("Separate artists"));
+    expect(props.onChange).toHaveBeenCalledWith({ separateArtists: true });
+  });
+
   it("can restrict Avg score to albums meeting the rated album threshold", () => {
     const props = renderPanel();
 
@@ -199,6 +206,7 @@ describe("countArtistChartFilters", () => {
     request.maxCompleteAlbums = 0;
     request.scoreOnlyRatedAlbums = true;
     request.yearsPickArtists = true;
-    expect(countArtistChartFilters(request)).toBe(8);
+    request.separateArtists = true;
+    expect(countArtistChartFilters(request)).toBe(9);
   });
 });

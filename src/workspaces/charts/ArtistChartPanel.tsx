@@ -473,6 +473,19 @@ export function ArtistChartPanel({
               />
               <span>Avg score from {ratedAlbumsLabel(request)} albums only</span>
             </label>
+            <label
+              className="toggle-row"
+              title="Split collaborating artist credits (separated by &, and, comma, ;, or spaced / and +) so each individual artist receives the albums, tracks, chart hits, and scores"
+            >
+              <input
+                type="checkbox"
+                checked={request.separateArtists}
+                onChange={(event) =>
+                  onChange({ separateArtists: event.target.checked })
+                }
+              />
+              <span>Separate artists</span>
+            </label>
           </div>
         </ChartAdvancedControls>
       </section>

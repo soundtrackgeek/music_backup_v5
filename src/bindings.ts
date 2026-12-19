@@ -965,6 +965,12 @@ export type ArtistChartRequest = {
 	 *  whole career, so a rated album from another decade still counts.
 	 */
 	yearsPickArtists?: boolean,
+	/**
+	 *  When true, collaborating artist credits (separated by `&`, `and`, `,`,
+	 *  `;`, or whitespace-adjacent `/` / `+`) are split so each individual
+	 *  artist receives the credit's albums, tracks, chart hits, and scores.
+	 */
+	separateArtists?: boolean,
 	limit?: number,
 	offset?: number,
 };

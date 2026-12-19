@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.233.0] - 2026-12-19
+
+### Added
+
+- Added a **Separate artists** toggle under **Charts → Artists → Advanced chart controls**. When enabled, collaborating artist credits separated by `&`, `and`, `,`, `;`, or spaced `/` and `+` (such as `Brian Tyler & Breton Vivian`, `Harold Faltermeyer, Hans Zimmer & Lorne Balfe`, `Felix Erskine And Lukas Burton`, or `Leopold Ross; Nick Chuba`) are split so each individual artist receives the credit's albums, tracks, 5-star and loved tracks, charted counts, rated albums, listening stats, and album score average.
+
 ## [0.232.0] - 2026-12-10
 
 ### Changed
