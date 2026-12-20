@@ -764,11 +764,13 @@ mod tests {
         })
         .unwrap();
         assert_eq!(copy, BackupCopy::SqliteSnapshot);
-        assert!(
-            messages.len() >= 2,
-            "retries and the fallback should report progress"
-        );
-        assert!(messages.last().unwrap().contains("through SQLite"));
+        // How many retries fit in the budget depends on the machine (a slow runner may use
+        // it all on the first attempt), so only the order of the messages is checked.
+        let (fallback, retries) = messages
+            .split_last()
+            .expect("the fallback should report progress");
+        assert!(fallback.contains("through SQLite"));
+        assert!(retries.iter().all(|message| message.contains("Waiting")));
         // The connection's own busy timeout is restored for the rest of the removal.
         assert_eq!(
             f.conn

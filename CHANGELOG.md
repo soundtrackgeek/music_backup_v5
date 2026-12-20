@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.233.6] - 2026-12-20
+
+### Fixed
+
+- Fixed the macOS release gate: `backup_checkpoint_falls_back_to_sqlite_copy_when_old_reader_outlasts_budget` expected at least one "Waiting for another app" retry message before the SQLite fallback, but on a slow runner the first checkpoint attempt can use the whole 300 ms test budget, so the fallback came straight away. The test now checks that the fallback message comes last and that any earlier messages are retry messages. `backup_checkpoint_retries_until_old_reader_finishes` still covers the retry path. The app itself is unchanged.
+
 ## [0.233.5] - 2026-12-20
 
 ### Changed
