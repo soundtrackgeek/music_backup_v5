@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.233.2] - 2026-12-20
+
+### Fixed
+
+- **Remove Album** no longer fails with "Music Library database is locked by another operation" when Aurora happens to be reading the catalog at the wrong moment. The WAL checkpoint taken before the recovery backup now retries in 5-second attempts for up to 90 seconds instead of giving up after a single 15-second wait. It releases the writer lock between attempts and reports each retry as backup progress (*Waiting for another app to finish reading the catalog…*). The backup still requires a complete checkpoint and an unchanged catalog before copying.
+
 ## [0.233.1] - 2026-12-20
 
 ### Fixed
