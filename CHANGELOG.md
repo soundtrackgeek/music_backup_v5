@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.233.5] - 2026-12-20
+
+### Changed
+
+- Added database migration **v77**, which indexes the singles chart tables (`official_uk_single_chart_entries`, `vg_lista_single_chart_entries`, `ti_i_skuddet_chart_entries`, `norsktoppen_chart_entries`, and `billboard_single_chart_entries`) on `(artist_key, title_key, rank)`. Aurora looks up a track's best chart position by printed artist and title; without an index each lookup read the whole table (about 300,000 rows for the Official UK chart), and Aurora's slow-query log caught one holding the catalog for 22 seconds while Music Library waited to back up for **Move to Inbox**. A lookup now takes microseconds (34.5 ms to 0.002 ms on the Official UK table in memory), and the index builds in well under a second. A database restored without the indexes gets them back on the next start.
+
 ## [0.233.4] - 2026-12-20
 
 ### Fixed

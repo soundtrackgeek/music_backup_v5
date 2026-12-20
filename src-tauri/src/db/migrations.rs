@@ -14,7 +14,7 @@
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
-pub(super) const LATEST_SCHEMA_VERSION: i32 = 76;
+pub(super) const LATEST_SCHEMA_VERSION: i32 = 77;
 
 type StepFn = fn(&Connection) -> Result<()>;
 type VerifyFn = fn(&Connection) -> Result<bool>;
@@ -245,7 +245,61 @@ const MIGRATIONS: &[Migration] = &[
         up: recalculate_album_scores_density_log,
         verify: Some(phase_seventy_three_schema_exists),
     },
+    Migration {
+        version: 77,
+        description: "artist and title indexes for single chart peak lookups",
+        up: create_single_chart_identity_indexes,
+        verify: Some(single_chart_identity_indexes_exist),
+    },
 ];
+
+/// Single chart tables that Aurora searches by printed artist and title for a track's peaks.
+const SINGLE_CHART_IDENTITY_INDEXES: &[(&str, &str)] = &[
+    (
+        "official_uk_single_chart_entries",
+        "idx_official_uk_single_chart_entries_identity",
+    ),
+    (
+        "vg_lista_single_chart_entries",
+        "idx_vg_lista_single_chart_entries_identity",
+    ),
+    (
+        "ti_i_skuddet_chart_entries",
+        "idx_ti_i_skuddet_chart_entries_identity",
+    ),
+    (
+        "norsktoppen_chart_entries",
+        "idx_norsktoppen_chart_entries_identity",
+    ),
+    (
+        "billboard_single_chart_entries",
+        "idx_billboard_single_chart_entries_identity",
+    ),
+];
+
+/// Aurora looks up a track's best chart position with `artist_key = ? AND title_key = ?`
+/// (or prefix ranges on both) and `MIN(rank)`. Without an index each lookup read the whole
+/// table, about 300,000 rows for the Official UK chart, holding a catalog snapshot for up
+/// to 20 seconds. Covering `(artist_key, title_key, rank)` makes each lookup a few rows.
+fn create_single_chart_identity_indexes(conn: &Connection) -> Result<()> {
+    for (table, index) in SINGLE_CHART_IDENTITY_INDEXES {
+        if super::schema_table_exists(conn, table)? {
+            conn.execute_batch(&format!(
+                "CREATE INDEX IF NOT EXISTS {index} ON {table}(artist_key, title_key, rank);"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+fn single_chart_identity_indexes_exist(conn: &Connection) -> Result<bool> {
+    for (table, index) in SINGLE_CHART_IDENTITY_INDEXES {
+        if super::schema_table_exists(conn, table)? && !super::schema_index_exists(conn, index)? {
+            return Ok(false);
+        }
+    }
+    phase_seventy_three_schema_exists(conn)
+}
 
 fn recalculate_album_scores_density_log(conn: &Connection) -> Result<()> {
     if !super::schema_table_exists(conn, "albums")? {
@@ -2566,7 +2620,11 @@ mod tests {
         migrate(&conn).expect("upgrade from schema 71 to 72");
 
         let score: f64 = conn
-            .query_row("SELECT album_score FROM albums WHERE id = 'alb:1'", [], |row| row.get(0))
+            .query_row(
+                "SELECT album_score FROM albums WHERE id = 'alb:1'",
+                [],
+                |row| row.get(0),
+            )
             .expect("read recalculated album_score");
         assert_eq!((score * 1000.0).round() / 1000.0, 14.018);
         assert_eq!(stored_version(&conn), LATEST_SCHEMA_VERSION);
@@ -2606,7 +2664,11 @@ mod tests {
         migrate(&conn).expect("upgrade from schema 75 to 76");
 
         let score: f64 = conn
-            .query_row("SELECT album_score FROM albums WHERE id = 'alb:1'", [], |row| row.get(0))
+            .query_row(
+                "SELECT album_score FROM albums WHERE id = 'alb:1'",
+                [],
+                |row| row.get(0),
+            )
             .expect("read recalculated album_score");
         let snapshot_avg: f64 = conn
             .query_row(
@@ -2617,6 +2679,79 @@ mod tests {
             .expect("read recalculated snapshot average_album_score");
         assert_eq!((score * 1000.0).round() / 1000.0, 14.018);
         assert_eq!((snapshot_avg * 1000.0).round() / 1000.0, 14.018);
+        assert_eq!(stored_version(&conn), LATEST_SCHEMA_VERSION);
+    }
+
+    fn single_chart_plan(conn: &Connection, sql: &str) -> String {
+        let mut statement = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .expect("explain chart peak lookup");
+        let details = statement
+            .query_map([], |row| row.get::<_, String>(3))
+            .expect("read query plan")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("collect query plan");
+        details.join(" | ")
+    }
+
+    #[test]
+    fn single_chart_peak_lookups_use_the_identity_index() {
+        let conn = Connection::open_in_memory().expect("open in-memory database");
+        configure(&conn).expect("configure database");
+        migrate(&conn).expect("migrate database");
+        for (table, index) in SINGLE_CHART_IDENTITY_INDEXES {
+            assert!(
+                crate::db::schema_index_exists(&conn, index).unwrap(),
+                "{index} on {table}"
+            );
+            // The three shapes Aurora's track chart peaks use.
+            for sql in [
+                format!("SELECT MIN(rank) FROM {table} WHERE artist_key = 'a' AND title_key = 't' AND rank > 0"),
+                format!("SELECT artist_key, MIN(rank) FROM {table} WHERE artist_key >= 'a' AND artist_key < 'b' AND title_key = 't' AND rank > 0 GROUP BY artist_key"),
+                format!("SELECT artist_key, MIN(rank) FROM {table} WHERE artist_key >= 'a' AND artist_key < 'b' AND title_key >= 't' AND title_key < 'u' AND rank > 0 GROUP BY artist_key"),
+            ] {
+                let plan = single_chart_plan(&conn, &sql);
+                assert!(plan.contains(index), "{sql}: {plan}");
+                assert!(!plan.contains(&format!("SCAN {table}")), "{sql}: {plan}");
+            }
+        }
+    }
+
+    #[test]
+    fn upgrading_schema_seventy_six_adds_single_chart_identity_indexes() {
+        let conn = Connection::open_in_memory().expect("open in-memory database");
+        configure(&conn).expect("configure database");
+        migrate(&conn).expect("initial migration");
+        for (_, index) in SINGLE_CHART_IDENTITY_INDEXES {
+            conn.execute_batch(&format!("DROP INDEX {index};"))
+                .expect("remove the new index");
+        }
+        conn.execute_batch("PRAGMA user_version = 76;")
+            .expect("rewind to schema 76");
+
+        migrate(&conn).expect("upgrade from schema 76 to 77");
+
+        for (_, index) in SINGLE_CHART_IDENTITY_INDEXES {
+            assert!(
+                crate::db::schema_index_exists(&conn, index).unwrap(),
+                "{index}"
+            );
+        }
+        assert_eq!(stored_version(&conn), LATEST_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn recorded_schema_seventy_seven_without_its_indexes_is_repaired() {
+        let conn = Connection::open_in_memory().expect("open in-memory database");
+        configure(&conn).expect("configure database");
+        migrate(&conn).expect("initial migration");
+        let (_, index) = SINGLE_CHART_IDENTITY_INDEXES[0];
+        conn.execute_batch(&format!("DROP INDEX {index};"))
+            .expect("simulate a restored database missing one index");
+
+        migrate(&conn).expect("repair schema 77");
+
+        assert!(crate::db::schema_index_exists(&conn, index).unwrap());
         assert_eq!(stored_version(&conn), LATEST_SCHEMA_VERSION);
     }
 }
