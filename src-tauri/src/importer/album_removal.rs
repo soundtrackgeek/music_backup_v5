@@ -268,10 +268,34 @@ fn checkpoint_for_backup(
 /// Copies the latest committed catalog, including WAL frames not yet checkpointed, through
 /// SQLite's online backup API. The caller holds the catalog's write lock, so the image cannot
 /// change while it is copied, and a reader pinned on an older snapshot does not block it.
+///
+/// SQLite writes the copy page by page, which is very slow inside a cloud-synced folder such
+/// as OneDrive (about 0.6 MB/s, hours for a large catalog). The copy is therefore built next
+/// to the catalog on local storage and then moved to `destination` with one platform file
+/// copy, the same fast path an ordinary backup uses.
 fn copy_catalog_through_sqlite(db_path: &Path, destination: &Path) -> Result<()> {
+    let directory = db_path
+        .parent()
+        .ok_or_else(|| anyhow!("The catalog path has no directory"))?;
+    let staging = directory.join(format!(
+        "removal-backup-staging-{:08x}-{:016x}.sqlite3",
+        std::process::id(),
+        BACKUP_FILENAME_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| -> Result<()> {
+        snapshot_catalog(db_path, &staging)?;
+        fs::copy(&staging, destination)
+            .context("Could not copy the staged recovery backup to the backup folder")?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(&staging);
+    result
+}
+
+fn snapshot_catalog(db_path: &Path, staging: &Path) -> Result<()> {
     let source = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     source.busy_timeout(std::time::Duration::from_secs(15))?;
-    let mut target = Connection::open(destination)?;
+    let mut target = Connection::open(staging)?;
     target.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;")?;
     {
         let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
@@ -806,6 +830,18 @@ mod tests {
                 .unwrap(),
             "Written after the reader began"
         );
+        // The copy is built on local storage first, and that staging file is removed.
+        let leftovers = fs::read_dir(f.db.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("removal-backup-staging-")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
         reader.execute_batch("COMMIT").unwrap();
     }
 

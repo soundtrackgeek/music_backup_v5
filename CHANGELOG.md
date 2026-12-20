@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.233.4] - 2026-12-20
+
+### Fixed
+
+- The SQLite fallback for album removal and Move to Inbox backups (added in 0.233.3) was extremely slow when backups go to **OneDrive\_musicbackup**: SQLite wrote the 6.4 GB copy page by page into the synced folder at about 0.6 MB/s, so the move would have taken hours and been stopped by Aurora's one-hour limit. The copy is now built next to the catalog on local storage (about 25 seconds), then copied into the backup folder with one platform file copy, the same fast path ordinary backups use, and the local staging file is removed. Backups still go to OneDrive. This needs about one catalog's size of free space on the catalog's drive while the backup runs.
+
 ## [0.233.3] - 2026-12-20
 
 ### Fixed
