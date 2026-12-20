@@ -475,7 +475,7 @@ export function ArtistChartPanel({
             </label>
             <label
               className="toggle-row"
-              title="Split collaborating artist credits (separated by &, and, comma, ;, or spaced / and +) so each individual artist receives the albums, tracks, chart hits, and scores"
+              title="Split collaborating artist credits (separated by &, and, comma, ;, or spaced / and +) while keeping known bands and MusicBrainz groups together, so each individual artist receives the albums, tracks, chart hits, and scores"
             >
               <input
                 type="checkbox"

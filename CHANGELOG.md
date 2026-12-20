@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.233.1] - 2026-12-20
+
+### Fixed
+
+- Kept well-known bands and matched MusicBrainz **Group** artists intact when **Separate artists** is enabled in **Charts → Artists** (for example **Earth, Wind & Fire**, **Blood, Sweat & Tears**, **Emerson, Lake & Palmer**, **Crosby, Stills, Nash & Young**, **Simon & Garfunkel**, **Hall & Oates**, **Kool & The Gang**, **Florence + The Machine**, and **Tom Petty and the Heartbreakers**). Also preserves protected bands inside semicolon-separated credits such as `Earth, Wind & Fire; Brian Tyler`.
+
 ## [0.233.0] - 2026-12-19
 
 ### Added

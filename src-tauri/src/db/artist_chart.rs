@@ -10,7 +10,7 @@
 
 use super::search::{build_where_clause, browse_from_clause, escape_like};
 use super::*;
-use crate::identity::artist_key;
+use crate::identity::{artist_key, loose_artist_key};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const ARTIST_CHART_METRICS: [&str; 10] = [
@@ -670,7 +670,236 @@ fn push_split_artist(
     }
 }
 
-fn split_artist_targets(raw_key: &str, raw_name: &str) -> Vec<(String, String, bool)> {
+/// Well-known bands, groups, and solo artists whose names contain separators
+/// (`,`, `&`, `and`, `+`) and should not be split when **Separate artists** is
+/// enabled, even if MusicBrainz metadata has not been fetched yet.
+const PROTECTED_BAND_NAMES: &[&str] = &[
+    // Comma + conjunction names
+    "Earth, Wind & Fire",
+    "Blood, Sweat & Tears",
+    "Emerson, Lake & Palmer",
+    "Crosby, Stills, Nash & Young",
+    "Crosby, Stills & Nash",
+    "Peter, Paul and Mary",
+    "Hamilton, Joe Frank & Reynolds",
+    "Dave Dee, Dozy, Beaky, Mick & Tich",
+    "The Good, the Bad & the Queen",
+    "Up, Bustle & Out",
+    "Tyler, The Creator",
+    // Bands and classic duos using &, and, or +
+    "Simon & Garfunkel",
+    "Hall & Oates",
+    "Daryl Hall & John Oates",
+    "Kool & The Gang",
+    "Sly & The Family Stone",
+    "Huey Lewis & The News",
+    "Echo & The Bunnymen",
+    "Mumford & Sons",
+    "Belle and Sebastian",
+    "Brooks & Dunn",
+    "Hootie & The Blowfish",
+    "Katrina & The Waves",
+    "Martha & The Vandellas",
+    "Gladys Knight & The Pips",
+    "Smokey Robinson & The Miracles",
+    "The Mamas & The Papas",
+    "KC & The Sunshine Band",
+    "Love and Rockets",
+    "The Jesus and Mary Chain",
+    "Siouxsie and the Banshees",
+    "Tom Petty and the Heartbreakers",
+    "Derek and the Dominos",
+    "Adam and the Ants",
+    "Gerry and the Pacemakers",
+    "Iron & Wine",
+    "Above & Beyond",
+    "Chase & Status",
+    "Big & Rich",
+    "Dan + Shay",
+    "Florence + The Machine",
+    "Mike + The Mechanics",
+    "C+C Music Factory",
+    "Tegan and Sara",
+    "Angus & Julia Stone",
+    "Fitz and the Tantrums",
+    "Matt and Kim",
+    "Noah and the Whale",
+    "The Head and the Heart",
+    "Edward Sharpe and the Magnetic Zeros",
+    "Catfish and the Bottlemen",
+    "Marina and the Diamonds",
+    "Godley & Creme",
+    "Kruder & Dorfmeister",
+    "Seals & Crofts",
+    "Loggins & Messina",
+    "England Dan & John Ford Coley",
+    "Sam & Dave",
+    "Sonny & Cher",
+    "Captain & Tennille",
+    "Peaches & Herb",
+    "Ashford & Simpson",
+    "Jan & Dean",
+    "Brewer & Shipley",
+    "Delaney & Bonnie",
+    "Ike & Tina Turner",
+    "Booker T. & The M.G.'s",
+    "Dr. Hook & The Medicine Show",
+    "Bill Haley & His Comets",
+    "Buddy Holly & The Crickets",
+    "Frankie Valli & The Four Seasons",
+    "Dion & The Belmonts",
+    "Paul Revere & The Raiders",
+    "Tommy James & The Shondells",
+    "Jay & The Americans",
+    "Harold Melvin & The Blue Notes",
+    "Marky Mark & The Funky Bunch",
+    "Lisa Lisa & Cult Jam",
+    "Lloyd Cole and the Commotions",
+    "Big Brother & The Holding Company",
+    "Me First and the Gimme Gimmes",
+    "Jason and the Scorchers",
+    "The Sea and Cake",
+    "St. Paul & The Broken Bones",
+    "Nathaniel Rateliff & The Night Sweats",
+    "Sharon Jones & The Dap-Kings",
+    "Toots & The Maytals",
+    "Rufus & Chaka Khan",
+    "Gary Lewis & The Playboys",
+    "Gary Puckett & The Union Gap",
+    "Sam the Sham & The Pharaohs",
+    "Mitch Ryder & The Detroit Wheels",
+    "Little Anthony & The Imperials",
+    "Jr. Walker & The All Stars",
+    "Bob Marley & The Wailers",
+    "Bruce Springsteen & The E Street Band",
+    "Nick Cave & The Bad Seeds",
+    "Prince & The Revolution",
+    "Elvis Costello & The Attractions",
+    "Joan Jett & The Blackhearts",
+    "Bob Seger & The Silver Bullet Band",
+    "Ian Dury & The Blockheads",
+    "George Thorogood & The Destroyers",
+    "Stevie Ray Vaughan & Double Trouble",
+    "Neil Young & Crazy Horse",
+    "Jokke & Valentinerne",
+    "Leevi and the Leavings",
+    "Hatfield and the North",
+    "Dr. Teeth and the Electric Mayhem",
+    "Peter & Gordon",
+    "Chad & Jeremy",
+    "Richard & Linda Thompson",
+    "McFadden & Whitehead",
+    "Womack & Womack",
+    "Rene & Angela",
+    "Rob Base & DJ E-Z Rock",
+    "Eric B. & Rakim",
+    "DJ Jazzy Jeff & The Fresh Prince",
+    "Chas & Dave",
+    "Maddie & Tae",
+    "K-Ci & JoJo",
+    "B.B. & Q. Band",
+];
+
+fn protected_band_keys() -> &'static std::collections::HashSet<String> {
+    static KEYS: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    KEYS.get_or_init(|| {
+        PROTECTED_BAND_NAMES
+            .iter()
+            .map(|name| loose_artist_key(name))
+            .collect()
+    })
+}
+
+fn load_protected_group_keys(
+    conn: &Connection,
+    candidate_raw_keys: &[String],
+) -> Result<std::collections::HashMap<String, String>> {
+    if candidate_raw_keys.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let json = serde_json::to_string(candidate_raw_keys)?;
+    let mut stmt = conn.prepare(
+        "SELECT info.local_artist_key, COALESCE(info.display_artist, '')
+         FROM json_each(?) k
+         INNER JOIN musicbrainz_artist_infos info ON info.local_artist_key = k.value
+         WHERE NULLIF(TRIM(info.mbid), '') IS NOT NULL
+           AND LOWER(TRIM(COALESCE(info.artist_type, ''))) = 'group'",
+    )?;
+    let rows = stmt
+        .query_map([json], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .context("Could not load MusicBrainz group names for separated artist chart")?;
+    Ok(rows
+        .into_iter()
+        .map(|(local_key, display_artist)| (local_key, loose_artist_key(&display_artist)))
+        .collect())
+}
+
+fn is_protected_artist(
+    raw_key: &str,
+    name: &str,
+    mb_groups: &std::collections::HashMap<String, String>,
+) -> bool {
+    let loose = loose_artist_key(name);
+    if protected_band_keys().contains(loose.as_str()) {
+        return true;
+    }
+    mb_groups
+        .get(raw_key)
+        .is_some_and(|group_loose| group_loose == &loose)
+}
+
+fn might_contain_separator(value: &str) -> bool {
+    value
+        .chars()
+        .any(|ch| matches!(ch, '&' | ',' | ';' | '/' | '+'))
+        || value
+            .split_whitespace()
+            .any(|word| word.eq_ignore_ascii_case("and"))
+}
+
+fn split_artist_targets(
+    raw_key: &str,
+    raw_name: &str,
+    mb_groups: &std::collections::HashMap<String, String>,
+) -> Vec<(String, String, bool)> {
+    let trimmed = raw_name.trim();
+    if is_protected_artist(raw_key, trimmed, mb_groups) {
+        return vec![(raw_key.to_string(), trimmed.to_string(), true)];
+    }
+
+    if raw_name.contains(';') {
+        let mut results = Vec::new();
+        let mut seen_keys = std::collections::HashSet::new();
+        for segment in raw_name.split(';') {
+            let seg = segment.trim();
+            if seg.is_empty() {
+                continue;
+            }
+            let seg_key = artist_key(seg);
+            if is_protected_artist(&seg_key, seg, mb_groups) {
+                if seen_keys.insert(seg_key.clone()) {
+                    results.push((seg_key, seg.to_string(), true));
+                }
+                continue;
+            }
+            for name in split_artist_names(seg) {
+                let key = artist_key(&name);
+                if seen_keys.insert(key.clone()) {
+                    results.push((key, name, false));
+                }
+            }
+        }
+        return if results.is_empty() {
+            vec![(raw_key.to_string(), raw_name.to_string(), true)]
+        } else {
+            results
+        };
+    }
+
     let names = split_artist_names(raw_name);
     if names.is_empty() {
         vec![(raw_key.to_string(), raw_name.to_string(), true)]
@@ -813,93 +1042,116 @@ fn artist_chart_separated(
     track_sql: &str,
     track_values: &[Value],
 ) -> Result<ArtistChartResponse> {
+    let album_rows = {
+        let mut stmt = conn.prepare(album_sql)?;
+        let rows = stmt
+            .query_map(params_from_iter(album_values.iter()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, f64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)? != 0,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .context("Could not load album stats for separated artist chart")?;
+        rows
+    };
+
+    let track_rows = {
+        let mut stmt = conn.prepare(track_sql)?;
+        let rows = stmt
+            .query_map(params_from_iter(track_values.iter()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, Option<i64>>(6)?,
+                    row.get::<_, Option<i64>>(7)?,
+                    row.get::<_, i64>(8)? != 0,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .context("Could not load track stats for separated artist chart")?;
+        rows
+    };
+
+    let mut candidate_group_keys = std::collections::HashSet::new();
+    let collect_candidates = |raw_key: &str, raw_name: &str, set: &mut std::collections::HashSet<String>| {
+        if !might_contain_separator(raw_name) {
+            return;
+        }
+        set.insert(raw_key.to_string());
+        if raw_name.contains(';') {
+            for segment in raw_name.split(';') {
+                let seg = segment.trim();
+                if !seg.is_empty() && might_contain_separator(seg) {
+                    set.insert(artist_key(seg));
+                }
+            }
+        }
+    };
+    for (raw_key, raw_name, ..) in &album_rows {
+        collect_candidates(raw_key, raw_name, &mut candidate_group_keys);
+    }
+    for (raw_key, raw_name, ..) in &track_rows {
+        collect_candidates(raw_key, raw_name, &mut candidate_group_keys);
+    }
+    let candidate_list: Vec<String> = candidate_group_keys.into_iter().collect();
+    let mb_groups = load_protected_group_keys(conn, &candidate_list)?;
+
     let mut combined: std::collections::HashMap<String, CombinedArtistStats> =
         std::collections::HashMap::new();
 
+    for (raw_key, raw_name, albums, complete, charted, score_sum, score_count, active) in album_rows
     {
-        let mut stmt = conn.prepare(album_sql)?;
-        let rows = stmt.query_map(params_from_iter(album_values.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, f64>(5)?,
-                row.get::<_, i64>(6)?,
-                row.get::<_, i64>(7)? != 0,
-            ))
-        })?;
-        for row in rows {
-            let (raw_key, raw_name, albums, complete, charted, score_sum, score_count, active) =
-                row.context("Could not load album stats for separated artist chart")?;
-            for (key, name, is_solo) in split_artist_targets(&raw_key, &raw_name) {
-                let entry = combined
-                    .entry(key.clone())
-                    .or_insert_with(|| CombinedArtistStats {
-                        artist_key: key,
-                        ..Default::default()
-                    });
-                entry.apply_name(name, is_solo);
-                entry.album_count += albums;
-                entry.complete_albums += complete;
-                entry.charted_albums += charted;
-                entry.score_sum += score_sum;
-                entry.score_count += score_count;
-                entry.active |= active;
-            }
+        for (key, name, is_solo) in split_artist_targets(&raw_key, &raw_name, &mb_groups) {
+            let entry = combined
+                .entry(key.clone())
+                .or_insert_with(|| CombinedArtistStats {
+                    artist_key: key,
+                    ..Default::default()
+                });
+            entry.apply_name(name, is_solo);
+            entry.album_count += albums;
+            entry.complete_albums += complete;
+            entry.charted_albums += charted;
+            entry.score_sum += score_sum;
+            entry.score_count += score_count;
+            entry.active |= active;
         }
     }
 
+    for (raw_key, raw_name, tracks, five_star, loved, charted, play_count, last_played, active) in
+        track_rows
     {
-        let mut stmt = conn.prepare(track_sql)?;
-        let rows = stmt.query_map(params_from_iter(track_values.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, Option<i64>>(6)?,
-                row.get::<_, Option<i64>>(7)?,
-                row.get::<_, i64>(8)? != 0,
-            ))
-        })?;
-        for row in rows {
-            let (
-                raw_key,
-                raw_name,
-                tracks,
-                five_star,
-                loved,
-                charted,
-                play_count,
-                last_played,
-                active,
-            ) = row.context("Could not load track stats for separated artist chart")?;
-            for (key, name, is_solo) in split_artist_targets(&raw_key, &raw_name) {
-                let entry = combined
-                    .entry(key.clone())
-                    .or_insert_with(|| CombinedArtistStats {
-                        artist_key: key,
-                        ..Default::default()
-                    });
-                entry.apply_name(name, is_solo);
-                entry.track_count += tracks;
-                entry.five_star_tracks += five_star;
-                entry.loved_tracks += loved;
-                entry.charted_tracks += charted;
-                if history_requested {
-                    entry.play_count =
-                        Some(entry.play_count.unwrap_or(0) + play_count.unwrap_or(0));
-                    entry.last_played_at = match (entry.last_played_at, last_played) {
-                        (Some(left), Some(right)) => Some(left.max(right)),
-                        (left, right) => left.or(right),
-                    };
-                }
-                entry.active |= active;
+        for (key, name, is_solo) in split_artist_targets(&raw_key, &raw_name, &mb_groups) {
+            let entry = combined
+                .entry(key.clone())
+                .or_insert_with(|| CombinedArtistStats {
+                    artist_key: key,
+                    ..Default::default()
+                });
+            entry.apply_name(name, is_solo);
+            entry.track_count += tracks;
+            entry.five_star_tracks += five_star;
+            entry.loved_tracks += loved;
+            entry.charted_tracks += charted;
+            if history_requested {
+                entry.play_count = Some(entry.play_count.unwrap_or(0) + play_count.unwrap_or(0));
+                entry.last_played_at = match (entry.last_played_at, last_played) {
+                    (Some(left), Some(right)) => Some(left.max(right)),
+                    (left, right) => left.or(right),
+                };
             }
+            entry.active |= active;
         }
     }
 
@@ -1679,5 +1931,55 @@ mod tests {
         assert_eq!(row(&career_result, "Brian Tyler").album_count, 3);
         assert_eq!(row(&career_result, "Breton Vivian").album_count, 1);
         assert!(!names(&career_result).contains(&"Hans Zimmer"));
+    }
+
+    #[test]
+    fn separate_artists_keeps_known_bands_and_musicbrainz_groups_intact() {
+        let conn = seeded_connection();
+        insert_test_album(&conn, "ewf:1", "Earth, Wind & Fire", "Raise!", 1981, 2);
+        insert_test_album(&conn, "sg:1", "Simon & Garfunkel", "Bridge", 1970, 2);
+        insert_test_album(&conn, "fm:1", "Florence + The Machine", "Lungs", 2009, 2);
+        insert_test_album(&conn, "mm:1", "Mike + The Mechanics", "Living Years", 1988, 2);
+        insert_test_album(&conn, "ewfc:1", "Earth, Wind & Fire; Brian Tyler", "Mashup", 2020, 1);
+        insert_test_album(&conn, "bt:1", "Brian Tyler", "Solo", 2015, 1);
+        // Custom band only identified as a Group via MusicBrainz metadata.
+        insert_test_album(&conn, "mb:1", "North, South & East", "Debut", 2022, 1);
+        insert_test_artist_info(&conn, "North, South & East", "Group", None, Some(2020), None, false);
+        // Collaboration wrongly linked to a different group name should still split.
+        insert_test_album(&conn, "wrong:1", "Alpha & Beta", "Collab", 2023, 1);
+        conn.execute(
+            "INSERT INTO musicbrainz_artist_infos (
+                local_artist_key, display_artist, mbid, artist_type, review_state,
+                source, created_at, updated_at
+            ) VALUES ('alpha & beta', 'Some Other Group', 'mbid-other', 'Group', 'imported',
+                'musicbrainz-live', '2026-01-01', '2026-01-01')",
+            [],
+        )
+        .unwrap();
+
+        let mut sep = request("albums");
+        sep.separate_artists = true;
+        let result = artist_chart(&conn, sep, 500).unwrap();
+        let all_names = names(&result);
+
+        assert_eq!(row(&result, "Earth, Wind & Fire").album_count, 2);
+        assert_eq!(row(&result, "Brian Tyler").album_count, 2);
+        assert_eq!(row(&result, "Simon & Garfunkel").album_count, 1);
+        assert_eq!(row(&result, "Florence + The Machine").album_count, 1);
+        assert_eq!(row(&result, "Mike + The Mechanics").album_count, 1);
+        assert_eq!(row(&result, "North, South & East").album_count, 1);
+        assert!(!all_names.contains(&"Earth"));
+        assert!(!all_names.contains(&"Wind"));
+        assert!(!all_names.contains(&"Fire"));
+        assert!(!all_names.contains(&"Simon"));
+        assert!(!all_names.contains(&"Garfunkel"));
+        assert!(!all_names.contains(&"Florence"));
+        assert!(!all_names.contains(&"Mike"));
+        assert!(!all_names.contains(&"The Mechanics"));
+        assert!(!all_names.contains(&"North"));
+
+        assert_eq!(row(&result, "Alpha").album_count, 1);
+        assert_eq!(row(&result, "Beta").album_count, 1);
+        assert!(!all_names.contains(&"Alpha & Beta"));
     }
 }
