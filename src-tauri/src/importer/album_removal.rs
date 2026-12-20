@@ -196,7 +196,7 @@ struct CheckpointRetry {
     attempt_wait: std::time::Duration,
     /// Pause between attempts, with the writer lock released.
     pause: std::time::Duration,
-    /// Total time to keep trying before reporting the catalog as locked.
+    /// Total time to keep trying before copying the backup through SQLite instead.
     budget: std::time::Duration,
 }
 
@@ -204,26 +204,36 @@ impl CheckpointRetry {
     const DEFAULT: Self = Self {
         attempt_wait: std::time::Duration::from_secs(5),
         pause: std::time::Duration::from_millis(500),
-        budget: std::time::Duration::from_secs(90),
+        budget: std::time::Duration::from_secs(30),
     };
 }
 
+/// How the recovery backup reads a consistent catalog image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BackupCopy {
+    /// Every committed WAL frame is in the main file, so a fast platform file copy is complete.
+    FileCopy,
+    /// Another connection pinned an older snapshot, so the checkpoint could not finish. Copy
+    /// the latest committed state (main file plus WAL) through SQLite's online backup API.
+    SqliteSnapshot,
+}
+
 /// Moves every committed WAL frame into the main catalog file so the recovery backup can be a
-/// plain file copy, and returns the data version the checkpoint covered.
+/// plain file copy, and returns the data version the backup will cover.
 ///
-/// A FULL checkpoint cannot finish while another connection (typically Aurora browsing the
-/// catalog) still reads a snapshot older than the latest commit. Such reads are usually
-/// short, so retry in short attempts, releasing the writer lock between them, instead of
-/// failing the whole removal after a single wait.
+/// A FULL checkpoint cannot finish while another connection (typically Aurora reading the
+/// catalog) still holds a snapshot older than the latest commit. Retry in short attempts,
+/// releasing the writer lock between them. If the reader outlasts the budget, the backup is
+/// taken through SQLite instead, which old readers cannot block.
 fn checkpoint_for_backup(
     conn: &Connection,
     retry: CheckpointRetry,
     progress: &mut impl FnMut(&str, &str),
-) -> Result<i64> {
+) -> Result<(i64, BackupCopy)> {
     let original_wait: i64 = conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
     conn.busy_timeout(retry.attempt_wait)?;
     let started = Instant::now();
-    let result = (|| -> Result<i64> {
+    let result = (|| -> Result<(i64, BackupCopy)> {
         for attempt in 1.. {
             let version = scoped_sync_data_version(conn)?;
             let (busy, frames, checkpointed): (i64, i64, i64) =
@@ -231,7 +241,7 @@ fn checkpoint_for_backup(
                     Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                 })?;
             if busy == 0 && frames == checkpointed {
-                return Ok(version);
+                return Ok((version, BackupCopy::FileCopy));
             }
             if started.elapsed() + retry.pause >= retry.budget {
                 break;
@@ -245,10 +255,35 @@ fn checkpoint_for_backup(
             );
             std::thread::sleep(retry.pause);
         }
-        bail!("Music Library database is locked by another operation; retry the removal after it finishes")
+        progress(
+            "backingUp",
+            "Another app is still reading the catalog; copying the recovery backup through SQLite instead.",
+        );
+        Ok((scoped_sync_data_version(conn)?, BackupCopy::SqliteSnapshot))
     })();
     conn.busy_timeout(std::time::Duration::from_millis(original_wait.max(0) as u64))?;
     result
+}
+
+/// Copies the latest committed catalog, including WAL frames not yet checkpointed, through
+/// SQLite's online backup API. The caller holds the catalog's write lock, so the image cannot
+/// change while it is copied, and a reader pinned on an older snapshot does not block it.
+fn copy_catalog_through_sqlite(db_path: &Path, destination: &Path) -> Result<()> {
+    let source = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    source.busy_timeout(std::time::Duration::from_secs(15))?;
+    let mut target = Connection::open(destination)?;
+    target.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;")?;
+    {
+        let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
+        // One step copies every page inside a single read transaction.
+        match backup.step(-1)? {
+            rusqlite::backup::StepResult::Done => {}
+            other => bail!("SQLite could not finish the catalog backup ({other:?})"),
+        }
+    }
+    target.close().map_err(|(_, error)| error)?;
+    source.close().map_err(|(_, error)| error)?;
+    Ok(())
 }
 
 pub(crate) fn apply_album_removal(
@@ -256,6 +291,24 @@ pub(crate) fn apply_album_removal(
     db_path: &Path,
     session_id: i64,
     scope: &AlbumRemovalScope,
+    progress: &mut impl FnMut(&str, &str),
+) -> Result<BridgeImportSummary> {
+    apply_album_removal_with(
+        conn,
+        db_path,
+        session_id,
+        scope,
+        CheckpointRetry::DEFAULT,
+        progress,
+    )
+}
+
+fn apply_album_removal_with(
+    conn: &mut Connection,
+    db_path: &Path,
+    session_id: i64,
+    scope: &AlbumRemovalScope,
+    retry: CheckpointRetry,
     progress: &mut impl FnMut(&str, &str),
 ) -> Result<BridgeImportSummary> {
     let _workflow_guard = ImportWorkflowGuard::acquire()?;
@@ -272,7 +325,8 @@ pub(crate) fn apply_album_removal(
     let settings = db::settings_for_connection(conn)?;
     // A complete checkpoint plus an unchanged data version under the acquired writer
     // lock makes a fast main-file copy a consistent snapshot, including committed WAL.
-    let version = checkpoint_for_backup(conn, CheckpointRetry::DEFAULT, progress)?;
+    // If another reader pins an older snapshot, the backup is copied through SQLite instead.
+    let (version, copy) = checkpoint_for_backup(conn, retry, progress)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if scoped_sync_data_version(&tx)? != version {
         bail!(
@@ -286,6 +340,7 @@ pub(crate) fn apply_album_removal(
         &scope.source_path,
         session.source_size_bytes,
         settings.backup_retention as usize,
+        copy,
     )?;
     let backup_path = backup.map(|path| path.display().to_string());
     progress(
@@ -382,6 +437,7 @@ fn create_removal_backup(
     source: &str,
     size: i64,
     retention: usize,
+    copy: BackupCopy,
 ) -> Result<Option<PathBuf>> {
     if !db_path.exists() {
         return Ok(None);
@@ -400,9 +456,14 @@ fn create_removal_backup(
         .create_new(true)
         .open(&temporary)?;
     let result = (|| -> Result<()> {
-        // Use the platform's file-copy implementation (CopyFileEx on Windows), rather
-        // than hundreds of thousands of small userspace reads and writes for large catalogs.
-        fs::copy(db_path, &temporary)?;
+        match copy {
+            // Use the platform's file-copy implementation (CopyFileEx on Windows), rather
+            // than hundreds of thousands of small userspace reads and writes for large catalogs.
+            BackupCopy::FileCopy => {
+                fs::copy(db_path, &temporary)?;
+            }
+            BackupCopy::SqliteSnapshot => copy_catalog_through_sqlite(db_path, &temporary)?,
+        }
         file.sync_all()?;
         Ok(())
     })();
@@ -666,19 +727,24 @@ mod tests {
     }
 
     #[test]
-    fn backup_checkpoint_reports_lock_when_old_reader_outlasts_budget() {
+    fn backup_checkpoint_falls_back_to_sqlite_copy_when_old_reader_outlasts_budget() {
         let f = fixture();
         let reader = pin_old_snapshot(&f);
         let wait_before: i64 = f
             .conn
             .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
             .unwrap();
-        let mut notices = 0;
-        let error = checkpoint_for_backup(&f.conn, fast_retry(300), &mut |_, _| notices += 1)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("locked by another operation"), "{error}");
-        assert!(notices >= 1, "retries should report progress");
+        let mut messages = Vec::new();
+        let (_, copy) = checkpoint_for_backup(&f.conn, fast_retry(300), &mut |_, message| {
+            messages.push(message.to_owned())
+        })
+        .unwrap();
+        assert_eq!(copy, BackupCopy::SqliteSnapshot);
+        assert!(
+            messages.len() >= 2,
+            "retries and the fallback should report progress"
+        );
+        assert!(messages.last().unwrap().contains("through SQLite"));
         // The connection's own busy timeout is restored for the rest of the removal.
         assert_eq!(
             f.conn
@@ -687,7 +753,60 @@ mod tests {
             wait_before
         );
         reader.execute_batch("COMMIT").unwrap();
-        checkpoint_for_backup(&f.conn, fast_retry(300), &mut |_, _| {}).unwrap();
+        let (_, copy) = checkpoint_for_backup(&f.conn, fast_retry(300), &mut |_, _| {}).unwrap();
+        assert_eq!(copy, BackupCopy::FileCopy);
+    }
+
+    #[test]
+    fn removal_completes_with_complete_backup_while_old_reader_stays_open() {
+        let mut f = fixture();
+        let (session, scope) = preview(&mut f);
+        // Pins a snapshot from before this unrelated, still-uncheckpointed edit for the whole apply.
+        let reader = pin_old_snapshot(&f);
+        let before = retained(&f.conn);
+        let result = apply_album_removal_with(
+            &mut f.conn,
+            &f.db,
+            session,
+            &scope,
+            fast_retry(300),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(
+            f.conn
+                .query_row::<i64, _, _>(
+                    "SELECT COUNT(*) FROM tracks WHERE album='Remove'",
+                    [],
+                    |r| r.get(0)
+                )
+                .unwrap(),
+            0
+        );
+        let backup = Connection::open(result.backup_path.unwrap()).unwrap();
+        db::configure(&backup).unwrap();
+        assert_eq!(
+            backup
+                .query_row::<String, _, _>("PRAGMA integrity_check", [], |r| r.get(0))
+                .unwrap(),
+            "ok"
+        );
+        assert_eq!(
+            backup
+                .query_row::<i64, _, _>("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+                .unwrap(),
+            2
+        );
+        // The backup includes the committed edit that only existed in the WAL.
+        assert_eq!(retained(&backup), before);
+        assert_eq!(
+            backup
+                .query_row::<String, _, _>("SELECT title FROM tracks WHERE album='Keep'", [], |r| r
+                    .get(0))
+                .unwrap(),
+            "Written after the reader began"
+        );
+        reader.execute_batch("COMMIT").unwrap();
     }
 
     #[test]
@@ -699,11 +818,12 @@ mod tests {
             reader.execute_batch("COMMIT").unwrap();
         });
         let mut notices = 0;
-        checkpoint_for_backup(&f.conn, fast_retry(10_000), &mut |stage, _| {
+        let (_, copy) = checkpoint_for_backup(&f.conn, fast_retry(10_000), &mut |stage, _| {
             assert_eq!(stage, "backingUp");
             notices += 1;
         })
         .unwrap();
+        assert_eq!(copy, BackupCopy::FileCopy);
         release.join().unwrap();
         assert!(notices >= 1, "the first attempt should have been blocked");
         let (busy, frames, checkpointed): (i64, i64, i64) = f

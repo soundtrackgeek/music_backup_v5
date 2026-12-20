@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.233.3] - 2026-12-20
+
+### Fixed
+
+- **Remove Album** and **Move to Inbox** no longer fail with "Music Library database is locked by another operation" when another app keeps reading an older catalog snapshot through the whole backup step (seen with Aurora for more than 90 seconds at a time, so 0.233.2's retries alone were not enough). After 30 seconds of checkpoint retries, the recovery backup is copied through SQLite's online backup API instead of a raw file copy. That copy includes every committed WAL change, cannot be blocked by old readers, and stays consistent because Music Library holds the catalog's write lock while it runs (about 25 seconds for a 6.4 GB catalog). The progress line says *"Another app is still reading the catalog; copying the recovery backup through SQLite instead."*
+
 ## [0.233.2] - 2026-12-20
 
 ### Fixed
