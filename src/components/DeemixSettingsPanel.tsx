@@ -60,6 +60,8 @@ export function DeemixSettingsPanel({
   quality = "mp3_320",
   organization = "flat_artist_album_year",
   onQualityChange,
+  fallback = true,
+  onFallbackChange,
   onOrganizationChange,
 }: DeemixSettingsPanelProps) {
   const desktopRuntime = isTauriRuntime();
@@ -195,6 +197,24 @@ export function DeemixSettingsPanel({
     }
   }
 
+  async function saveFallback(enabled: boolean) {
+    setBusyAction("preference");
+    setError(null);
+    setMessage(null);
+    try {
+      const saved = await onFallbackChange?.(enabled);
+      if (saved !== false) setMessage("Tidal AAC fallback saved.");
+    } catch (preferenceError) {
+      setError(
+        preferenceError instanceof Error
+          ? preferenceError.message
+          : String(preferenceError),
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function saveOrganization(
     nextOrganization: DeemixDownloadOrganization,
   ) {
@@ -246,6 +266,15 @@ export function DeemixSettingsPanel({
             <option value="flac">FLAC · lossless</option>
             <option value="mp3_320">MP3 · 320 kbps</option>
             <option value="mp3_128">MP3 · 128 kbps</option>
+          </select>
+        </label>
+        <label className="criterion">
+          <span>AAC fallback</span>
+          <select aria-label="AAC fallback" disabled={isBusy || quality === "flac"}
+            value={quality !== "flac" && fallback ? "allow" : "strict"}
+            onChange={(event) => void saveFallback(event.target.value === "allow")}>
+            <option value="allow">Allow AAC for MP3</option>
+            <option value="strict">Lossless input only</option>
           </select>
         </label>
         <label className="criterion">
@@ -336,7 +365,7 @@ export function DeemixSettingsPanel({
 
       <div className="ai-settings-notes deemix-settings-notes">
         <span>Sign in through your browser. This app keeps its own session in Windows Credential Manager.</span>
-        <span>MP3 is converted from lossless FLAC with FFmpeg. Encrypted or unavailable tracks stop the album download.</span>
+        <span>AAC fallback allows lossy conversion to MP3. FLAC always requires lossless audio. Encrypted or unavailable tracks stop the album download.</span>
       </div>
 
       {!desktopRuntime ? (

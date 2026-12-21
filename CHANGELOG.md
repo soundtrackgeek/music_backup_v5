@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.236.0] - 2026-12-21
+
+### Added
+
+- Tidal can use high-quality AAC for individual MP3 tracks when lossless audio is unavailable. The existing fallback preference controls this. FLAC stays lossless.
+
 ## [0.235.0] - 2026-12-21
 
 ### Changed

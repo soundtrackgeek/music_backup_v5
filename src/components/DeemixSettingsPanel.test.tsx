@@ -133,6 +133,8 @@ describe("DeemixSettingsPanel", () => {
     );
     await screen.findByText("Not signed in to Tidal");
 
+    fireEvent.change(screen.getByLabelText("AAC fallback"), { target: { value: "strict" } });
+    await waitFor(() => expect(onFallbackChange).toHaveBeenCalledWith(false));
     fireEvent.change(screen.getByLabelText("Tidal audio quality"), {
       target: { value: "flac" },
     });
