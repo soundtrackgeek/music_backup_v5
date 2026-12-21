@@ -240,6 +240,8 @@ export const commands = {
 	saveDeemixArl: (arl: string) => __TAURI_INVOKE<DeemixConnectionTest>("save_deemix_arl", { arl }),
 	deleteDeemixArl: () => __TAURI_INVOKE<DeemixCredentialStatus>("delete_deemix_arl"),
 	testDeemixConnection: () => __TAURI_INVOKE<DeemixConnectionTest>("test_deemix_connection"),
+	/**  Whether Deemix can still use Deezer's public API (it closes in January 2027). */
+	getDeemixPublicApiStatus: () => __TAURI_INVOKE<DeemixPublicApiStatus>("get_deemix_public_api_status"),
 	searchDeemixAlbums: (input: DeemixAlbumSearchRequest) => __TAURI_INVOKE<DeemixAlbumSearchResponse>("search_deemix_albums", { input }),
 	downloadDeemixAlbum: (input: DeemixAlbumDownloadRequest) => __TAURI_INVOKE<DeemixAlbumDownloadSummary>("download_deemix_album", { input }),
 	preflightDeemixAlbumDownload: (input: DeemixAlbumDownloadPreflightRequest) => __TAURI_INVOKE<DeemixAlbumDownloadPreflight>("preflight_deemix_album_download", { input }),
@@ -1917,6 +1919,13 @@ export type DeemixDownloadOrganization = "flat_artist_album_year" | "artist_albu
 export type DeemixDownloadProgress = DeemixAlbumDownloadProgress;
 
 export type DeemixDownloadQuality = "mp3_128" | "mp3_320" | "flac";
+
+export type DeemixPublicApiStatus = {
+	/**  False once Deezer's public API answers like a closed API. */
+	available: boolean,
+	message: string | null,
+	checkedAt: string,
+};
 
 export type DiagnosticEntry = {
 	timestampMs: number,
@@ -5605,6 +5614,12 @@ export type WishListArtistAlbumDiscoveryResponse = {
 	albums: WishListArtistAlbumDiscoveryRow[],
 	albumSummary: WishListArtistAlbumSummary,
 	searchedAt: string,
+	/**
+	 *  Why no album was matched with Deemix, when Deemix could not search at all (Deezer's
+	 *  public API has closed, or the stored ARL is missing or rejected). The MusicBrainz albums
+	 *  and their Soulseek and Usenet actions are still listed.
+	 */
+	deemixUnavailable: string | null,
 };
 
 export type WishListArtistAlbumDiscoveryRow = {

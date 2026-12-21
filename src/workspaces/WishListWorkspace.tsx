@@ -77,6 +77,7 @@ import {
   getDeemixDownloadQueueSnapshot,
   subscribeToDeemixDownloadQueue,
 } from "../app/deemixDownloadQueue";
+import { noteDeemixError, useDeemixUnavailable } from "../app/deemixAvailability";
 import type {
   DeemixDownloadContext as DownloadContext,
   DeemixDownloadQueueJob as DownloadQueueJob,
@@ -930,6 +931,7 @@ function WishListGroup({
   usenetSearchingId,
   checkingArtistIds,
   artistSummaryErrors,
+  deemixUnavailable,
 }: {
   entity: WishListEntity;
   items: WishListItem[];
@@ -944,6 +946,7 @@ function WishListGroup({
   usenetSearchingId: number | null;
   checkingArtistIds: ReadonlySet<number>;
   artistSummaryErrors: Readonly<Record<number, string>>;
+  deemixUnavailable: string | null;
 }) {
   const isArtist = entity === "artist";
   const Icon = isArtist ? UsersRound : Album;
@@ -1034,15 +1037,20 @@ function WishListGroup({
                   type="button"
                   title={
                     isArtist
-                      ? "Find official albums with MusicBrainz and Deemix"
-                      : "Search with Deemix"
+                      ? deemixUnavailable
+                        ? "Find official albums with MusicBrainz (Deemix is unavailable)"
+                        : "Find official albums with MusicBrainz and Deemix"
+                      : deemixUnavailable ?? "Search with Deemix"
                   }
                   aria-label={
                     isArtist
                       ? `Search ${item.title} official albums with Deemix`
                       : `Search ${item.title} with Deemix`
                   }
-                  disabled={searchingId !== null || (isArtist && !item.musicbrainzId)}
+                  disabled={
+                    searchingId !== null ||
+                    (isArtist ? !item.musicbrainzId : deemixUnavailable !== null)
+                  }
                   onClick={() =>
                     isArtist ? onDiscoverArtist(item) : onSearchAlbum(item)
                   }
@@ -1126,6 +1134,7 @@ function MatchBadge({ match }: { match: DeemixAlbumMatch }) {
 
 export function WishListWorkspace() {
   const [items, setItems] = useState<WishListItem[]>([]);
+  const deemixUnavailable = useDeemixUnavailable();
   const [autoRemovedCount, setAutoRemovedCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [searchingId, setSearchingId] = useState<number | null>(null);
@@ -1563,7 +1572,9 @@ export function WishListWorkspace() {
       });
       setDeemixResults(response);
     } catch (searchError) {
-      setError(searchError instanceof Error ? searchError.message : String(searchError));
+      const message = searchError instanceof Error ? searchError.message : String(searchError);
+      noteDeemixError(message);
+      setError(message);
     } finally {
       setSearchingId(null);
     }
@@ -1932,6 +1943,7 @@ export function WishListWorkspace() {
     try {
       const response = await discoverWishListArtistAlbums(item.id);
       if (artistProviderGeneration.current !== generation) return;
+      noteDeemixError(response.deemixUnavailable);
       setArtistDiscovery(response);
       setItems((previous) =>
         previous.map((entry) =>
@@ -2273,6 +2285,12 @@ export function WishListWorkspace() {
           </span>
         </div>
       ) : null}
+      {deemixUnavailable ? (
+        <div className="wish-list-reconciled wish-list-deemix-unavailable" role="status">
+          <AlertTriangle size={17} aria-hidden="true" />
+          <span>{deemixUnavailable}</span>
+        </div>
+      ) : null}
       {error ?? downloadState.error ? (
         <p className="error-message">{error ?? downloadState.error}</p>
       ) : null}
@@ -2292,6 +2310,7 @@ export function WishListWorkspace() {
           usenetSearchingId={usenetSearchingId}
           checkingArtistIds={checkingArtistIds}
           artistSummaryErrors={artistSummaryErrors}
+          deemixUnavailable={deemixUnavailable}
         />
         <WishListGroup
           entity="album"
@@ -2307,6 +2326,7 @@ export function WishListWorkspace() {
           usenetSearchingId={usenetSearchingId}
           checkingArtistIds={checkingArtistIds}
           artistSummaryErrors={artistSummaryErrors}
+          deemixUnavailable={deemixUnavailable}
         />
       </div>
 
@@ -2379,7 +2399,12 @@ export function WishListWorkspace() {
                       <button
                         className="primary-button deemix-download-button"
                         type="button"
-                        disabled={status === "queued" || status === "downloading"}
+                        disabled={
+                          status === "queued" ||
+                          status === "downloading" ||
+                          deemixUnavailable !== null
+                        }
+                        title={deemixUnavailable ?? undefined}
                         aria-label={`Download ${match.title}`}
                         onClick={() => void requestDownload(match, context)}
                       >
@@ -2549,7 +2574,7 @@ export function WishListWorkspace() {
               <div>
                 <h2>Albums found</h2>
                 <p>
-                  {artistDiscovery.artist} · {artistDiscovery.officialAlbumCount} official MusicBrainz {artistDiscovery.officialAlbumCount === 1 ? "album" : "albums"} · {artistDiscovery.matchedAlbumCount} with Deezer matches
+                  {artistDiscovery.artist} · {artistDiscovery.officialAlbumCount} official MusicBrainz {artistDiscovery.officialAlbumCount === 1 ? "album" : "albums"} · {artistDiscovery.deemixUnavailable ? "Deezer not searched" : `${artistDiscovery.matchedAlbumCount} with Deezer matches`}
                   {` · ${missingAlbumLabel(artistDiscovery.albumSummary.missingAlbumCount)}`}
                 </p>
               </div>
@@ -2558,7 +2583,12 @@ export function WishListWorkspace() {
               <button
                 className="primary-button"
                 type="button"
-                disabled={isQueueingAll || artistDiscovery.matchedAlbumCount === 0}
+                disabled={
+                  isQueueingAll ||
+                  artistDiscovery.matchedAlbumCount === 0 ||
+                  deemixUnavailable !== null
+                }
+                title={deemixUnavailable ?? artistDiscovery.deemixUnavailable ?? undefined}
                 onClick={() => void downloadAllArtistAlbums()}
               >
                 {isQueueingAll ? (
@@ -2589,6 +2619,11 @@ export function WishListWorkspace() {
           {artistDiscovery.truncated ? (
             <p className="artist-albums-limit-note">
               Showing and searching the first {artistDiscovery.searchedAlbumCount} albums of {artistDiscovery.officialAlbumCount} to keep the provider request bounded.
+            </p>
+          ) : null}
+          {artistDiscovery.deemixUnavailable && artistDiscovery.deemixUnavailable !== deemixUnavailable ? (
+            <p className="artist-albums-limit-note">
+              Deemix was skipped: {artistDiscovery.deemixUnavailable}
             </p>
           ) : null}
           {queueNotice ? <p className="artist-albums-queue-notice" role="status">{queueNotice}</p> : null}
@@ -2677,7 +2712,12 @@ export function WishListWorkspace() {
                       <button
                         className="primary-button deemix-download-button"
                         type="button"
-                        disabled={status === "queued" || status === "downloading"}
+                        disabled={
+                          status === "queued" ||
+                          status === "downloading" ||
+                          deemixUnavailable !== null
+                        }
+                        title={deemixUnavailable ?? undefined}
                         aria-label={`Download ${album.title} with Deemix`}
                         onClick={() => void requestDownload(match, context)}
                       >

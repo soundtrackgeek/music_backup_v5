@@ -53,6 +53,7 @@ import type {
 } from "../types";
 
 import { subscribeWithSnapshot } from "../app/backendEvents";
+import { noteDeemixError, useDeemixUnavailable } from "../app/deemixAvailability";
 import { patchCompletionCandidates } from "../app/completionProgress";
 
 type CompletionView = "workbench" | "atlas" | "artists";
@@ -220,6 +221,7 @@ export function LibraryCompletionWorkspace({
   const [isCheckingMusicBrainz, setIsCheckingMusicBrainz] = useState(false);
   const [deemixResult, setDeemixResult] = useState<DeemixAlbumSearchResponse | null>(null);
   const [isCheckingDeemix, setIsCheckingDeemix] = useState(false);
+  const deemixUnavailable = useDeemixUnavailable();
   const [verificationStatus, setVerificationStatus] = useState<LibraryCompletionVerificationStatus | null>(null);
   const [discogsStatus, setDiscogsStatus] = useState<DiscogsCredentialStatus | null>(null);
   const [selectedForVerification, setSelectedForVerification] = useState<Set<string>>(() => new Set());
@@ -710,7 +712,9 @@ export function LibraryCompletionWorkspace({
         }),
       );
     } catch (searchError) {
-      setError(searchError instanceof Error ? searchError.message : String(searchError));
+      const message = searchError instanceof Error ? searchError.message : String(searchError);
+      noteDeemixError(message);
+      setError(message);
     } finally {
       setIsCheckingDeemix(false);
     }
@@ -1366,13 +1370,18 @@ export function LibraryCompletionWorkspace({
                     <span className="completion-ledger-icon"><Download size={15} /></span>
                     <div>
                       <strong>Find a download</strong>
-                      <p>Search Deemix now, then use the Wish List for download controls.</p>
+                      <p>
+                        {deemixUnavailable
+                          ? "Deemix can't search Deezer any more. Add the album to the Wish List and search Soulseek or Usenet there."
+                          : "Search Deemix now, then use the Wish List for download controls."}
+                      </p>
                     </div>
                   </div>
                   <button
                     className="secondary-button"
                     type="button"
-                    disabled={selected.status !== "wanted" || isCheckingDeemix}
+                    disabled={selected.status !== "wanted" || isCheckingDeemix || deemixUnavailable !== null}
+                    title={deemixUnavailable ?? undefined}
                     onClick={() => void checkDeemix()}
                   >
                     <Search size={15} />
@@ -1390,7 +1399,7 @@ export function LibraryCompletionWorkspace({
                 <footer className="completion-provider-strip">
                   <span><i className="on" /> MusicBrainz <small>{verificationBatch?.state === "running" && currentVerificationItem?.provider === "musicbrainz" ? "Checking first" : "Primary verifier"}</small></span>
                   <span><i className={discogsStatus?.configured ? "on" : ""} /> Discogs <small>{verificationBatch?.state === "running" && currentVerificationItem?.provider === "discogs" ? "Fallback active" : discogsStatus?.configured ? "Fallback ready" : "Configure in Settings"}</small></span>
-                  <span><i className={deemixResult ? "on" : ""} /> Deemix <small>{deemixResult ? "Ready" : "Idle"}</small></span>
+                  <span><i className={deemixResult ? "on" : ""} /> Deemix <small>{deemixUnavailable ? "Unavailable" : deemixResult ? "Ready" : "Idle"}</small></span>
                 </footer>
               </>
             ) : (

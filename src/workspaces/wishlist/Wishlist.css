@@ -292,6 +292,17 @@
   font-weight: 680;
 }
 
+/* Deezer's public API is closed: Deemix actions are off, the other providers still work. */
+.wish-list-deemix-unavailable {
+  border-color: #e7cf9a;
+  color: #7a5513;
+  background: #fdf7ea;
+}
+
+.wish-list-deemix-unavailable svg {
+  flex: none;
+}
+
 .wish-list-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -665,6 +676,12 @@
   border-color: #37665c;
   color: #88d7c8;
   background: #17352f;
+}
+
+:root[data-theme="dark"] .wish-list-deemix-unavailable {
+  border-color: #6b5427;
+  color: #e9c77d;
+  background: #2f2614;
 }
 
 :root[data-theme="dark"] .wish-list-downloaded-badge,

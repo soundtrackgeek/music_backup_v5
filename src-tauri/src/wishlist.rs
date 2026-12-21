@@ -451,6 +451,10 @@ pub struct WishListArtistAlbumDiscoveryResponse {
     pub albums: Vec<WishListArtistAlbumDiscoveryRow>,
     pub album_summary: WishListArtistAlbumSummary,
     pub searched_at: String,
+    /// Why no album was matched with Deemix, when Deemix could not search at all (Deezer's
+    /// public API has closed, or the stored ARL is missing or rejected). The MusicBrainz albums
+    /// and their Soulseek and Usenet actions are still listed.
+    pub deemix_unavailable: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1119,6 +1123,16 @@ fn download_receipt_for_release(
     .context("Could not load the Deemix download receipt")
 }
 
+/// The short reason shown on each album row when Deemix could not search.
+#[cfg(not(test))]
+fn unavailable_row_label() -> String {
+    if crate::deemix::public_api_closed() {
+        crate::deemix::PUBLIC_API_UNAVAILABLE_SHORT.to_string()
+    } else {
+        "Deemix unavailable".to_string()
+    }
+}
+
 #[cfg(not(test))]
 pub fn discover_artist_albums_for_app(
     app: &AppHandle,
@@ -1137,7 +1151,12 @@ pub fn discover_artist_albums_for_app(
         .clone()
         .context("This artist has no MusicBrainz ID to verify official albums.")?;
 
-    crate::deemix::validate_search_connection()?;
+    // Deemix matching is optional: when it can't search, the albums are still listed.
+    let mut deemix_unavailable = if crate::deemix::public_api_closed() {
+        Some(crate::deemix::PUBLIC_API_UNAVAILABLE.to_string())
+    } else {
+        crate::deemix::validate_search_connection().err().map(|error| format!("{error:#}"))
+    };
     let (official_albums, searched_at) =
         crate::musicbrainz::official_album_release_groups_for_wishlist(&mut conn, &musicbrainz_id)?;
     let owned = load_owned_library(&conn)?;
@@ -1161,17 +1180,26 @@ pub fn discover_artist_albums_for_app(
     for album in selected_albums {
         let in_library = album_is_in_library(&owned, &item.title, &album);
         let receipt = download_receipt_for_release(&conn, &album.release_mbid)?;
-        let search = crate::deemix::search_albums_after_validation(
-            crate::deemix::DeemixAlbumSearchRequest {
-                title: album.title.clone(),
-                artist: item.title.clone(),
-                year: album.year,
-                limit: Some(4),
-            },
-        );
-        let (mut matches, deemix_error) = match search {
-            Ok(response) => (response.matches, None),
-            Err(error) => (Vec::new(), Some(error.to_string())),
+        let (mut matches, deemix_error) = if deemix_unavailable.is_some() {
+            (Vec::new(), Some(unavailable_row_label()))
+        } else {
+            let search = crate::deemix::search_albums_after_validation(
+                crate::deemix::DeemixAlbumSearchRequest {
+                    title: album.title.clone(),
+                    artist: item.title.clone(),
+                    year: album.year,
+                    limit: Some(4),
+                },
+            );
+            match search {
+                Ok(response) => (response.matches, None),
+                // Closed mid-run: the remaining albums skip Deezer instead of each failing.
+                Err(_) if crate::deemix::public_api_closed() => {
+                    deemix_unavailable = Some(crate::deemix::PUBLIC_API_UNAVAILABLE.to_string());
+                    (Vec::new(), Some(unavailable_row_label()))
+                }
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            }
         };
         if let Some(receipt) = &receipt {
             for album_match in &mut matches {
@@ -1214,6 +1242,7 @@ pub fn discover_artist_albums_for_app(
         albums: rows,
         album_summary,
         searched_at,
+        deemix_unavailable,
     })
 }
 

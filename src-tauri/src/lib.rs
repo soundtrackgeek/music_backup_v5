@@ -324,6 +324,16 @@ async fn test_deemix_connection() -> Result<deemix::DeemixConnectionTest, String
         .map_err(|error| error.to_string())
 }
 
+/// Whether Deemix can still use Deezer's public API (it closes in January 2027).
+#[cfg(not(test))]
+#[tauri::command]
+#[specta::specta]
+async fn get_deemix_public_api_status() -> Result<deemix::DeemixPublicApiStatus, String> {
+    tauri::async_runtime::spawn_blocking(deemix::public_api_status)
+        .await
+        .map_err(|error| format!("Deemix status task failed: {error}"))
+}
+
 #[cfg(not(test))]
 #[tauri::command]
 #[specta::specta]

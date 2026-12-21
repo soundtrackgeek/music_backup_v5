@@ -2,6 +2,7 @@ import {
   downloadDeemixAlbum,
   listenToDeemixDownloadProgress,
 } from "../backend";
+import { noteDeemixError } from "./deemixAvailability";
 import type {
   DeemixAlbumDownloadProgress,
   DeemixAlbumDownloadSummary,
@@ -146,6 +147,7 @@ async function processQueue() {
           downloadError instanceof Error
             ? downloadError.message
             : String(downloadError);
+        noteDeemixError(error);
         updateSnapshot((previous) => ({
           ...previous,
           error,

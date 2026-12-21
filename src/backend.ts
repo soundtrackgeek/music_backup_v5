@@ -154,6 +154,7 @@ import type {
   DeemixAlbumSearchRequest,
   DeemixAlbumSearchResponse,
   DeemixConnectionTest,
+  DeemixPublicApiStatus,
   SoulseekAlbumSearchRequest,
   SoulseekAlbumSearchResponse,
   SoulseekConnectionBootstrap,
@@ -5162,6 +5163,13 @@ export async function removeWishListItem(id: number): Promise<void> {
   await commands.removeWishListItem(id);
 }
 
+export async function getDeemixPublicApiStatus(): Promise<DeemixPublicApiStatus> {
+  if (!isTauriRuntime()) {
+    return { available: true, message: null, checkedAt: new Date().toISOString() };
+  }
+  return commands.getDeemixPublicApiStatus();
+}
+
 export async function searchDeemixAlbums(input: DeemixAlbumSearchRequest): Promise<DeemixAlbumSearchResponse> {
   if (!isTauriRuntime()) {
     return {
@@ -5231,6 +5239,7 @@ export async function discoverWishListArtistAlbums(wishListItemId: number): Prom
       officialAlbumCount: fixtures.length,
       searchedAlbumCount: fixtures.length,
       matchedAlbumCount: fixtures.length,
+      deemixUnavailable: null,
       truncated: false,
       albums: fixtures.map((album, index) => {
         const receipt = mockDeemixDownloads.get(album.id);

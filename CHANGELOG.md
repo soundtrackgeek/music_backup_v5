@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.234.0] - 2026-12-21
+
+### Changed
+
+- Deemix panels now fail gracefully once Deezer closes its public API. Deezer has said it will close developers.deezer.com and unauthenticated access to `api.deezer.com` in January 2027. Deemix depends on that API for Wish List album searches, artist discography matching, Library Completion's **Check Deemix**, and the album details each download starts from. Music Library now recognises a closed API: a 401, 403, 404, 410 or 451 status, a body that is not JSON, or a Deezer OAuth or quota error. It then shows one clear message in place of a raw network error, and it remembers the closure for an hour before trying Deezer again.
+  - **Wish List**:
+    - shows an amber notice when Deemix can't be used;
+    - disables **Search with Deemix**, **Download all with Deemix** and each Deemix **Download** button, with the reason on hover.
+  - **Wish List artist searches**:
+    - still list the official MusicBrainz albums, with their **Search Soulseek** and **Search Usenet** actions, when Deemix can't search. This also covers a missing or rejected ARL; until now that failed the whole artist search.
+    - Rows say **Deezer search unavailable**, and the header says **Deezer not searched**.
+  - **Library Completion**: disables **Check Deemix**, points to the Wish List's Soulseek and Usenet searches instead, and shows Deemix as **Unavailable** in the provider strip.
+  - **Settings → Providers**: shows the same notice in the Deemix panel. The stored ARL and the download preferences are kept.
+  - A Deemix search or download that finds the API closed updates every open panel at once. The new `get_deemix_public_api_status` command checks Deezer with one small album search and caches the answer for ten minutes. Soulseek and Usenet are unchanged.
+
 ## [0.233.7] - 2026-12-21
 
 ### Fixed

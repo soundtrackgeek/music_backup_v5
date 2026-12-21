@@ -2,17 +2,21 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DeemixSettingsPanel } from "./DeemixSettingsPanel";
+import { resetDeemixAvailabilityForTests } from "../app/deemixAvailability";
 
 const deleteDeemixArl = vi.fn();
 const getDeemixCredentialStatus = vi.fn();
 const saveDeemixArl = vi.fn();
 const selectDeemixDownloadDirectory = vi.fn();
 const testDeemixConnection = vi.fn();
+const getDeemixPublicApiStatus = vi.fn();
 
 vi.mock("../backend", () => ({
   deleteDeemixArl: (...args: unknown[]) => deleteDeemixArl(...args),
   getDeemixCredentialStatus: (...args: unknown[]) =>
     getDeemixCredentialStatus(...args),
+  getDeemixPublicApiStatus: (...args: unknown[]) =>
+    getDeemixPublicApiStatus(...args),
   isTauriRuntime: () => true,
   saveDeemixArl: (...args: unknown[]) => saveDeemixArl(...args),
   selectDeemixDownloadDirectory: (...args: unknown[]) =>
@@ -33,6 +37,12 @@ const connectedAccount = {
 describe("DeemixSettingsPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDeemixAvailabilityForTests();
+    getDeemixPublicApiStatus.mockResolvedValue({
+      available: true,
+      message: null,
+      checkedAt: "2026-12-21T00:00:00Z",
+    });
     getDeemixCredentialStatus.mockResolvedValue({
       configured: false,
       source: "none",
@@ -41,6 +51,18 @@ describe("DeemixSettingsPanel", () => {
     selectDeemixDownloadDirectory.mockResolvedValue("D:\\Music\\Incoming");
     testDeemixConnection.mockResolvedValue(connectedAccount);
     deleteDeemixArl.mockResolvedValue({ configured: false, source: "none" });
+  });
+
+  it("says when Deezer's public API has closed", async () => {
+    getDeemixPublicApiStatus.mockResolvedValue({
+      available: false,
+      message: "Deezer's public API is unavailable (Deezer closes it in January 2027), so Deemix can't search or download.",
+      checkedAt: "2026-12-21T00:00:00Z",
+    });
+    render(<DeemixSettingsPanel />);
+    expect(
+      await screen.findByText(/Deezer's public API is unavailable/),
+    ).toBeInTheDocument();
   });
 
   it("validates and saves an ARL without displaying it again", async () => {

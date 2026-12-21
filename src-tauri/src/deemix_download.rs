@@ -430,6 +430,10 @@ pub fn download_album_for_app(
         0,
     );
 
+    // Album metadata needs Deezer's public API; once it has closed, stop before logging in.
+    if crate::deemix::public_api_closed() {
+        bail!(crate::deemix::PUBLIC_API_UNAVAILABLE);
+    }
     let mut session = authenticate()?;
     let quality_candidates =
         account_quality_candidates(&session, quality, settings.deemix_download_fallback)?;
@@ -975,14 +979,12 @@ fn fetch_album(
     quality_candidates: &[DownloadQuality],
 ) -> Result<AlbumMetadata> {
     let url = format!("https://api.deezer.com/album/{album_id}");
-    let response = crate::http::get(&url)
-        .timeout(Duration::from_secs(45))
-        .set("Accept", "application/json")
-        .call()
-        .map_err(|error| network_error(error, "Deezer album metadata"))?;
-    let public_album = response
-        .into_json::<Value>()
-        .context("Deezer returned unreadable album metadata")?;
+    let public_album = crate::deemix::public_api_get(
+        &url,
+        &[],
+        "album metadata",
+        Some(Duration::from_secs(45)),
+    )?;
     if public_album
         .get("error")
         .is_some_and(|value| !value.is_null())

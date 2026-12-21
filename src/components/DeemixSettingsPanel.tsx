@@ -16,6 +16,7 @@ import {
   selectDeemixDownloadDirectory,
   testDeemixConnection,
 } from "../backend";
+import { useDeemixUnavailable } from "../app/deemixAvailability";
 import type {
   DeemixConnectionTest,
   DeemixCredentialStatus,
@@ -65,6 +66,7 @@ export function DeemixSettingsPanel({
   onOrganizationChange,
 }: DeemixSettingsPanelProps) {
   const desktopRuntime = isTauriRuntime();
+  const deemixUnavailable = useDeemixUnavailable();
   const [status, setStatus] = useState<DeemixCredentialStatus | null>(null);
   const [connection, setConnection] = useState<DeemixConnectionTest | null>(null);
   const [arl, setArl] = useState("");
@@ -248,6 +250,12 @@ export function DeemixSettingsPanel({
         </div>
         <Radio size={18} />
       </div>
+
+      {deemixUnavailable ? (
+        <p className="error-message deemix-public-api-notice" role="status">
+          {deemixUnavailable} The ARL and the settings below are kept in case Deemix works again.
+        </p>
+      ) : null}
 
       <div className="deemix-preference-grid">
         <label className="criterion">

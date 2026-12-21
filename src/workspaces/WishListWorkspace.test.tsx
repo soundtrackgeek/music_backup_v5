@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetDeemixAvailabilityForTests } from "../app/deemixAvailability";
 import { resetDeemixDownloadQueueForTests } from "../app/deemixDownloadQueue";
 import type {
   DeemixAlbumDownloadProgress,
@@ -30,6 +31,9 @@ const searchDeemixAlbums = vi.fn();
 const searchSoulseekAlbum = vi.fn();
 const searchUsenet = vi.fn();
 const searchWishListMusicBrainz = vi.fn();
+const getDeemixPublicApiStatus = vi.fn();
+const deezerClosed =
+  "Deezer's public API is unavailable (Deezer closes it in January 2027), so Deemix can't search or download. Soulseek and Usenet still work.";
 let soulseekTransferListener:
   | ((snapshot: SoulseekTransferQueue) => void)
   | null = null;
@@ -50,6 +54,8 @@ vi.mock("../backend", () => ({
   downloadDeemixAlbum: (...args: unknown[]) => downloadDeemixAlbum(...args),
   enqueueSoulseekRelease: (...args: unknown[]) => enqueueSoulseekRelease(...args),
   enqueueUsenetDownload: (...args: unknown[]) => enqueueUsenetDownload(...args),
+  getDeemixPublicApiStatus: (...args: unknown[]) =>
+    getDeemixPublicApiStatus(...args),
   getSoulseekTransfers: (...args: unknown[]) => getSoulseekTransfers(...args),
   getUsenetTransfers: (...args: unknown[]) => getUsenetTransfers(...args),
   listWishList: (...args: unknown[]) => listWishList(...args),
@@ -131,7 +137,13 @@ function soulseekResponse(title: string, year: number) {
 describe("WishListWorkspace", () => {
   beforeEach(() => {
     resetDeemixDownloadQueueForTests();
+    resetDeemixAvailabilityForTests();
     vi.clearAllMocks();
+    getDeemixPublicApiStatus.mockResolvedValue({
+      available: true,
+      message: null,
+      checkedAt: "2026-12-21T00:00:00Z",
+    });
     deemixProgressListener = null;
     soulseekTransferListener = null;
     usenetTransferListener = null;
@@ -420,6 +432,7 @@ describe("WishListWorkspace", () => {
       officialAlbumCount: 2,
       searchedAlbumCount: 2,
       matchedAlbumCount: 2,
+      deemixUnavailable: null,
       truncated: false,
       searchedAt: "2026-07-26T12:00:00Z",
       albums: [
@@ -755,6 +768,37 @@ describe("WishListWorkspace", () => {
     });
     expect(await screen.findByText("Downloaded and tagged 10 tracks")).toBeInTheDocument();
     expect(screen.getAllByText("Downloaded").length).toBeGreaterThan(0);
+  });
+
+  it("turns Deemix actions off when Deezer's public API has closed", async () => {
+    getDeemixPublicApiStatus.mockResolvedValue({
+      available: false,
+      message: deezerClosed,
+      checkedAt: "2026-12-21T00:00:00Z",
+    });
+    render(<WishListWorkspace />);
+    await screen.findByText("Release");
+
+    expect(await screen.findByText(deezerClosed)).toBeInTheDocument();
+    const deemixSearch = screen.getByLabelText("Search Release with Deemix");
+    expect(deemixSearch).toBeDisabled();
+    expect(deemixSearch).toHaveAttribute("title", deezerClosed);
+    expect(screen.getByLabelText("Search Release with Usenet")).toBeEnabled();
+    expect(
+      screen.getByLabelText("Search Pet Shop Boys official albums with Deemix"),
+    ).toBeEnabled();
+  });
+
+  it("turns Deemix actions off when a search finds Deezer's public API closed", async () => {
+    searchDeemixAlbums.mockRejectedValueOnce(new Error(deezerClosed));
+    render(<WishListWorkspace />);
+    await screen.findByText("Release");
+
+    const deemixSearch = screen.getByLabelText("Search Release with Deemix");
+    fireEvent.click(deemixSearch);
+
+    await waitFor(() => expect(deemixSearch).toBeDisabled());
+    expect(screen.getAllByText(deezerClosed).length).toBeGreaterThan(0);
   });
 
   it("searches Soulseek, groups a peer folder, and queues the release", async () => {

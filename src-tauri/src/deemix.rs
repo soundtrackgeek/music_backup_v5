@@ -3,7 +3,9 @@ use chrono::Utc;
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const KEYRING_SERVICE: &str = "com.local.musiclibrary.deemix";
@@ -11,6 +13,132 @@ const KEYRING_USER: &str = "arl";
 const DEEZER_GATEWAY_URL: &str = "https://www.deezer.com/ajax/gw-light.php";
 const DEEZER_ALBUM_SEARCH_URL: &str = "https://api.deezer.com/search/album";
 const MAX_SEARCH_LENGTH: usize = 300;
+
+// ---------------------------------------------------------------------------
+// Deezer's public (unauthenticated) API
+// ---------------------------------------------------------------------------
+//
+// Album search and album metadata come from api.deezer.com without logging in. Deezer closes
+// unauthenticated access to that API in January 2027. Once it answers like a closed API, every
+// Deemix search and download fails fast with one clear message for an hour (then it is tried
+// again), instead of each Wish List row waiting on retries and showing a bare HTTP status.
+
+/// Shown wherever Deemix needs Deezer's public API after it has closed.
+pub const PUBLIC_API_UNAVAILABLE: &str = "Deezer's public API is unavailable (Deezer closes it in January 2027), so Deemix can't search or download. Soulseek and Usenet still work.";
+/// The short form for one Wish List album row.
+pub const PUBLIC_API_UNAVAILABLE_SHORT: &str = "Deezer search unavailable";
+
+const CLOSED_RECHECK_SECONDS: i64 = 60 * 60;
+const STATUS_CACHE: Duration = Duration::from_secs(10 * 60);
+
+/// Unix time Deezer's public API last answered like a closed API; 0 when it worked.
+static PUBLIC_API_CLOSED_AT: AtomicI64 = AtomicI64::new(0);
+static STATUS: Mutex<Option<(Instant, DeemixPublicApiStatus)>> = Mutex::new(None);
+
+#[derive(Debug, Clone, Serialize, PartialEq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeemixPublicApiStatus {
+    /// False once Deezer's public API answers like a closed API.
+    pub available: bool,
+    pub message: Option<String>,
+    pub checked_at: String,
+}
+
+pub(crate) fn public_api_closed() -> bool {
+    let closed_at = PUBLIC_API_CLOSED_AT.load(Ordering::Relaxed);
+    closed_at > 0 && Utc::now().timestamp() - closed_at < CLOSED_RECHECK_SECONDS
+}
+
+fn mark_public_api_closed() -> anyhow::Error {
+    PUBLIC_API_CLOSED_AT.store(Utc::now().timestamp(), Ordering::Relaxed);
+    if let Ok(mut status) = STATUS.lock() {
+        *status = None;
+    }
+    anyhow::anyhow!(PUBLIC_API_UNAVAILABLE)
+}
+
+/// HTTP statuses that mean the endpoint is gone or refuses anonymous callers, not a passing fault.
+fn is_closure_status(status: u16) -> bool {
+    matches!(status, 401 | 403 | 404 | 410 | 451)
+}
+
+/// Deezer's own errors for "log in first" (OAuthException, permission 200, token 300).
+/// Quota (4), busy (700) and not found (800) are ordinary failures.
+fn is_closure_error(error: Option<&Value>) -> bool {
+    let Some(error) = error.filter(|value| value.is_object()) else {
+        return false;
+    };
+    let code = error.get("code").and_then(Value::as_u64);
+    let kind = error.get("type").and_then(Value::as_str).unwrap_or_default();
+    matches!(code, Some(200 | 300)) || kind.eq_ignore_ascii_case("OAuthException")
+}
+
+/// One unauthenticated api.deezer.com GET. `operation` names it in errors ("album search").
+pub(crate) fn public_api_get(
+    url: &str,
+    query: &[(&str, &str)],
+    operation: &str,
+    timeout: Option<Duration>,
+) -> Result<Value> {
+    if public_api_closed() {
+        bail!(PUBLIC_API_UNAVAILABLE);
+    }
+    let mut request = crate::http::get(url).set("Accept", "application/json");
+    if let Some(timeout) = timeout {
+        request = request.timeout(timeout);
+    }
+    for (name, value) in query {
+        request = request.query(name, value);
+    }
+    let response = match request.call() {
+        Ok(response) => response,
+        Err(ureq::Error::Status(status, _)) if is_closure_status(status) => {
+            return Err(mark_public_api_closed())
+        }
+        Err(ureq::Error::Status(status, _)) => {
+            bail!("Deezer rejected the {operation} request ({status}).")
+        }
+        Err(ureq::Error::Transport(_)) => bail!("Could not reach Deezer for the {operation}."),
+    };
+    // A closed API that answers with a web page instead of JSON is closed all the same.
+    let Ok(payload) = response.into_json::<Value>() else {
+        return Err(mark_public_api_closed());
+    };
+    if is_closure_error(payload.get("error")) {
+        return Err(mark_public_api_closed());
+    }
+    PUBLIC_API_CLOSED_AT.store(0, Ordering::Relaxed);
+    Ok(payload)
+}
+
+/// Whether Deemix can use Deezer's public API, checked with one small search at most every
+/// ten minutes. Being offline is not "closed": searches then report their own error.
+pub fn public_api_status() -> DeemixPublicApiStatus {
+    if let Some((at, status)) = STATUS.lock().ok().and_then(|s| s.clone()) {
+        // Reuse a recent answer unless a search has since found the API closed (or open again).
+        if at.elapsed() < STATUS_CACHE && status.available == !public_api_closed() {
+            return status;
+        }
+    }
+    if !public_api_closed() {
+        let _ = public_api_get(
+            DEEZER_ALBUM_SEARCH_URL,
+            &[("q", "daft punk discovery"), ("limit", "1")],
+            "availability check",
+            Some(Duration::from_secs(15)),
+        );
+    }
+    let available = !public_api_closed();
+    let status = DeemixPublicApiStatus {
+        available,
+        message: (!available).then(|| PUBLIC_API_UNAVAILABLE.to_string()),
+        checked_at: Utc::now().to_rfc3339(),
+    };
+    if let Ok(mut slot) = STATUS.lock() {
+        *slot = Some((Instant::now(), status.clone()));
+    }
+    status
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -413,21 +541,12 @@ pub(crate) fn search_albums_after_validation(
     let limit = validate_search_request(&mut request)?;
     let query = format!("{} {}", request.artist, request.title);
     let limit_text = limit.to_string();
-    let response = crate::http::get(DEEZER_ALBUM_SEARCH_URL)
-        .query("q", &query)
-        .query("index", "0")
-        .query("limit", &limit_text)
-        .set("Accept", "application/json")
-        .call()
-        .map_err(|error| match error {
-            ureq::Error::Status(status, _) => {
-                anyhow::anyhow!("Deezer rejected the album search request ({status}).")
-            }
-            ureq::Error::Transport(_) => {
-                anyhow::anyhow!("Could not reach Deezer for the album search.")
-            }
-        })?;
-    let payload = response_json(response, "Deezer album search")?;
+    let payload = public_api_get(
+        DEEZER_ALBUM_SEARCH_URL,
+        &[("q", query.as_str()), ("index", "0"), ("limit", limit_text.as_str())],
+        "album search",
+        None,
+    )?;
     let (total, matches) = parse_album_matches(&payload, &request, limit)?;
     Ok(DeemixAlbumSearchResponse {
         query,
@@ -438,6 +557,10 @@ pub(crate) fn search_albums_after_validation(
 }
 
 pub fn search_albums(request: DeemixAlbumSearchRequest) -> Result<DeemixAlbumSearchResponse> {
+    // Say so plainly before the account check: the account is fine, Deezer's API is not.
+    if public_api_closed() {
+        bail!(PUBLIC_API_UNAVAILABLE);
+    }
     validate_search_connection()?;
     search_albums_after_validation(request)
 }
@@ -445,6 +568,38 @@ pub fn search_albums(request: DeemixAlbumSearchRequest) -> Result<DeemixAlbumSea
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_api_answers_are_told_apart_from_passing_faults() {
+        for status in [401, 403, 404, 410, 451] {
+            assert!(is_closure_status(status), "{status}");
+        }
+        for status in [400, 429, 500, 502, 503] {
+            assert!(!is_closure_status(status), "{status}");
+        }
+        assert!(is_closure_error(Some(&json!({ "type": "OAuthException", "message": "An active access token must be used", "code": 200 }))));
+        assert!(is_closure_error(Some(&json!({ "type": "OAuthException", "code": 300 }))));
+        assert!(is_closure_error(Some(&json!({ "type": "Exception", "code": 200 }))));
+        assert!(!is_closure_error(Some(&json!({ "type": "Exception", "message": "Quota limit exceeded", "code": 4 }))));
+        assert!(!is_closure_error(Some(&json!({ "type": "DataException", "message": "no data", "code": 800 }))));
+        assert!(!is_closure_error(Some(&json!([]))));
+        assert!(!is_closure_error(None));
+    }
+
+    #[test]
+    fn a_closed_api_is_remembered_and_then_retried() {
+        let error = mark_public_api_closed();
+        assert_eq!(error.to_string(), PUBLIC_API_UNAVAILABLE);
+        assert!(public_api_closed());
+        // Searches fail fast with the same message, without a request.
+        let failed = public_api_get(DEEZER_ALBUM_SEARCH_URL, &[("q", "x")], "album search", None)
+            .expect_err("closed");
+        assert_eq!(failed.to_string(), PUBLIC_API_UNAVAILABLE);
+        // After an hour it is tried again.
+        PUBLIC_API_CLOSED_AT.store(Utc::now().timestamp() - CLOSED_RECHECK_SECONDS - 1, Ordering::Relaxed);
+        assert!(!public_api_closed());
+        PUBLIC_API_CLOSED_AT.store(0, Ordering::Relaxed);
+    }
 
     #[test]
     fn normalizes_and_validates_arl_values() {

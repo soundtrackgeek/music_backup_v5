@@ -52,6 +52,11 @@ vi.mock("../backend", () => ({
   addWishListMusicBrainzCandidate: (...args: unknown[]) =>
     addWishListMusicBrainzCandidate(...args),
   searchDeemixAlbums: (...args: unknown[]) => searchDeemixAlbums(...args),
+  getDeemixPublicApiStatus: async () => ({
+    available: true,
+    message: null,
+    checkedAt: "2026-12-21T00:00:00Z",
+  }),
   getLibraryCompletionArtists: (...args: unknown[]) => getLibraryCompletionArtists(...args),
   getLibraryCompletionArtistVerificationStatus: (...args: unknown[]) =>
     getLibraryCompletionArtistVerificationStatus(...args),
