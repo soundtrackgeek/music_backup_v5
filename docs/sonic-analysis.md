@@ -418,6 +418,14 @@ corrupt archives are rejected before merge. Hashing uses the MP3 audio payload,
 so tag-only differences and different catalog IDs/root paths can reuse results.
 Imported paths/timestamps are never trusted as proof of local analysis.
 
+Backing up, checking an archive (including the check automatic retention makes
+before deleting an older archive) and merging all work on local copies in the
+`sonic-backup-staging` folder inside the app data folder. A backup needs free
+space for a full snapshot of `music-analysis.sqlite3` plus the smaller portable
+database. The copies are removed when each step finishes. If Music Library quits
+or restarts partway (for example to install an update), they are removed the next
+time it starts, before any backup can begin.
+
 Verification still reads local audio, so a large library can require substantial
 disk/network I/O. It never decodes or analyzes files missing from the restored
 cache. Those remain unanalyzed; use normal favorites/album/library analysis when

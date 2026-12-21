@@ -278,6 +278,11 @@ Music Library 0.182.0 adds configurable **Automatic backups** under
 Music Library must be running; missed backups catch up after sleep or restart.
 Retention removes only this computer's validated automatic archives after a
 new backup succeeds. Manual and other computers' backups remain available.
+Backups, archive checks and merges build their temporary copies (up to the size
+of `music-analysis.sqlite3`) in the `sonic-backup-staging` folder inside the app
+data folder (`%APPDATA%\com.local.musiclibrary` on Windows). Music Library empties
+that folder each time it starts, so a backup cut off by quitting or by an update
+no longer leaves those files behind.
 
 Music Library saves its database backups (the safety copies made before imports,
 album removals, restores and Music Tools fixes) exclusively in **OneDrive\_musicbackup**

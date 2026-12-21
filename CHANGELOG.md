@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.233.7] - 2026-12-21
+
+### Fixed
+
+- Automatic and manual analysis backups no longer leave large `.tmp…` files in the app data folder when Music Library quits or restarts partway through one (for example to install an update). The automatic backup starts within seconds of launch when one is due, so an update right after starting regularly cut it off. Each interrupted run left a partial or complete snapshot of `music-analysis.sqlite3` (up to 1.5 GB, sometimes with a `-journal` file), and retention's check of older archives left ~600 MB copies; one computer had built up 12.2 GB of them in six weeks. Backups, archive checks and merges now build their temporary copies in a `sonic-backup-staging` folder inside the app data folder, and Music Library empties that folder at startup, before jobs, the backup schedule or any command can start a backup. Leftover `.tmp…` files from earlier versions are not touched; once Music Library is closed, they can be deleted by hand.
+
 ## [0.233.6] - 2026-12-20
 
 ### Fixed

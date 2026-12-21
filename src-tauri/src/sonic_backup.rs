@@ -21,6 +21,58 @@ const PROFILES: &str =
     "CREATE TABLE sonic_profiles(profile TEXT PRIMARY KEY, weights TEXT NOT NULL)";
 const AUDIO: &str = "CREATE TABLE sonic_audio(audio_hash TEXT NOT NULL, profile TEXT NOT NULL, features TEXT NOT NULL, PRIMARY KEY(audio_hash,profile))";
 const APP_ID: i32 = 0x534f4e31;
+/// Holds the snapshot, portable database and archive copies that export, inspect
+/// and restore build locally. Nothing else writes here, so whatever an interrupted
+/// run leaves behind can be removed at the next start.
+const STAGING: &str = "sonic-backup-staging";
+
+fn staging(dir: &Path) -> Result<PathBuf> {
+    let path = dir.join(STAGING);
+    fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+/// Removes everything in the staging folder. A temporary file deletes itself
+/// when its owner finishes, but not when the app quits or restarts mid-backup,
+/// so each interrupted run used to leave up to 1.5 GB behind. Call this only
+/// before anything can start an export, inspection or restore. Returns the
+/// bytes freed by the files directly in the folder (subfolders are removed but
+/// not counted).
+pub(crate) fn clean_staging(dir: &Path) -> Result<u64> {
+    let staging = dir.join(STAGING);
+    let entries = match fs::read_dir(&staging) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        entries => entries?,
+    };
+    let mut freed = 0;
+    let mut failures = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        // symlink_metadata never follows a link, so only the link itself is removed.
+        let removed = fs::symlink_metadata(&path).and_then(|metadata| {
+            if metadata.is_dir() {
+                fs::remove_dir_all(&path)?;
+                Ok(0)
+            } else {
+                // A link to a directory is removed with remove_dir on Windows.
+                fs::remove_file(&path).or_else(|_| fs::remove_dir(&path))?;
+                Ok(if metadata.is_file() { metadata.len() } else { 0 })
+            }
+        });
+        match removed {
+            Ok(bytes) => freed += bytes,
+            Err(error) => failures.push(format!("{}: {error}", path.display())),
+        }
+    }
+    if !failures.is_empty() {
+        bail!(
+            "Could not remove {} leftover analysis backup file(s): {}",
+            failures.len(),
+            failures.join("; ")
+        );
+    }
+    Ok(freed)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -196,7 +248,8 @@ pub(crate) fn export_named_at(dir: &Path, folder: &Path, prefix: &str) -> Result
         .context("An analysis backup is already being created; try again shortly")?;
     let source = reader(&dir.join("music-analysis.sqlite3"))
         .context("Analyze some music before backing up results")?;
-    let file = tempfile::NamedTempFile::new_in(dir)?;
+    let staging = staging(dir)?;
+    let file = tempfile::NamedTempFile::new_in(&staging)?;
     let mut frozen = Connection::open(file.path())?;
     snapshot(&source, &mut frozen, |_, _| Ok(()))?;
     let version: i32 = frozen.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -204,7 +257,7 @@ pub(crate) fn export_named_at(dir: &Path, folder: &Path, prefix: &str) -> Result
         bail!("This analysis store needs a compatible Music Library version before export");
     }
     let w = weights(&frozen)?;
-    let portable = tempfile::NamedTempFile::new_in(dir)?;
+    let portable = tempfile::NamedTempFile::new_in(&staging)?;
     let mut target = Connection::open(portable.path())?;
     target.execute_batch(&format!(
         "PRAGMA application_id={APP_ID}; PRAGMA user_version=1; {PROFILES}; {AUDIO};"
@@ -307,7 +360,7 @@ fn stage(dir: &Path, path: &Path) -> Result<Staged> {
     {
         bail!("Incompatible, truncated or oversized analysis archive");
     }
-    let mut local = tempfile::NamedTempFile::new_in(dir)?;
+    let mut local = tempfile::NamedTempFile::new_in(staging(dir)?)?;
     let copied = std::io::copy(&mut source.take(info.database_bytes + 1), &mut local)?;
     if copied != info.database_bytes {
         bail!("Analysis archive changed while reading");
@@ -781,5 +834,46 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("weights conflict"));
+    }
+    fn root_temp_files(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".tmp"))
+            .collect()
+    }
+    #[test]
+    fn export_inspect_and_restore_build_temporary_files_only_in_staging() {
+        let source = fixture();
+        let a = backup(source.path());
+        inspect_at(source.path(), Path::new(&a.path)).unwrap();
+        let target = fixture();
+        restore_at(target.path(), Path::new(&a.path), &a.sha256).unwrap();
+        for dir in [source.path(), target.path()] {
+            assert_eq!(root_temp_files(dir), Vec::<String>::new());
+            // Finished runs delete their own files; the folder stays for the next run.
+            assert_eq!(fs::read_dir(dir.join(STAGING)).unwrap().count(), 0);
+        }
+    }
+    #[test]
+    fn clean_staging_removes_interrupted_run_leftovers_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(clean_staging(dir.path()).unwrap(), 0);
+        let staging = dir.path().join(STAGING);
+        fs::create_dir_all(staging.join("nested")).unwrap();
+        // What a backup cut off by an app restart leaves: a database and its journal.
+        fs::write(staging.join(".tmpAbC123"), [0; 10]).unwrap();
+        fs::write(staging.join(".tmpAbC123-journal"), [0; 4]).unwrap();
+        fs::write(staging.join("nested").join("part"), [0; 3]).unwrap();
+        fs::write(dir.path().join("music-analysis.sqlite3"), b"results").unwrap();
+        fs::write(dir.path().join(".tmpOutside"), b"not ours").unwrap();
+        assert_eq!(clean_staging(dir.path()).unwrap(), 14);
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+        assert_eq!(
+            fs::read(dir.path().join("music-analysis.sqlite3")).unwrap(),
+            b"results"
+        );
+        assert!(dir.path().join(".tmpOutside").is_file());
+        assert_eq!(clean_staging(dir.path()).unwrap(), 0);
     }
 }

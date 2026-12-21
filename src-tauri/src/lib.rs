@@ -2418,6 +2418,16 @@ pub fn run() {
             }
             drop(conn);
             if let Ok(directory) = sonic::directory(app.handle()) {
+                // Runs here, before jobs, the backup schedule and any command can start a
+                // backup, so every file left in the staging folder is from an interrupted run.
+                match sonic_backup::clean_staging(&directory) {
+                    Ok(0) => {}
+                    Ok(freed) => eprintln!(
+                        "Removed {:.1} MB left by an interrupted analysis backup",
+                        freed as f64 / 1_048_576.0
+                    ),
+                    Err(error) => eprintln!("Could not clean analysis backup staging: {error:#}"),
+                }
                 std::thread::spawn(move || {
                     if directory.join("music-analysis.sqlite3").is_file() {
                         if let Err(error) = sonic::results(&directory) {
