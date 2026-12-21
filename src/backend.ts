@@ -2695,7 +2695,7 @@ export async function getDeemixCredentialStatus(): Promise<DeemixCredentialStatu
 export async function saveDeemixArl(arl: string): Promise<DeemixConnectionTest> {
   if (!isTauriRuntime()) {
     throw new Error(
-      "Deemix credentials can only be stored by the Tauri desktop app.",
+      "Tidal credentials can only be stored by the Tauri desktop app.",
     );
   }
   return commands.saveDeemixArl(arl);
@@ -2704,7 +2704,7 @@ export async function saveDeemixArl(arl: string): Promise<DeemixConnectionTest> 
 export async function deleteDeemixArl(): Promise<DeemixCredentialStatus> {
   if (!isTauriRuntime()) {
     throw new Error(
-      "Deemix credentials can only be removed by the Tauri desktop app.",
+      "Tidal credentials can only be removed by the Tauri desktop app.",
     );
   }
   return commands.deleteDeemixArl();
@@ -2712,7 +2712,7 @@ export async function deleteDeemixArl(): Promise<DeemixCredentialStatus> {
 
 export async function testDeemixConnection(): Promise<DeemixConnectionTest> {
   if (!isTauriRuntime()) {
-    throw new Error("Deemix connection tests require the Tauri desktop app.");
+    throw new Error("Tidal connection tests require the Tauri desktop app.");
   }
   return commands.testDeemixConnection();
 }
@@ -5184,7 +5184,7 @@ export async function searchDeemixAlbums(input: DeemixAlbumSearchRequest): Promi
           trackCount: 10,
           recordType: "album",
           explicit: false,
-          deezerUrl: "https://www.deezer.com/album/240766",
+          deezerUrl: "https://tidal.com/browse/album/240766",
           matchScore: 100,
           matchLevel: "exact",
           downloadedAt: mockDeemixDownloads.get("240766")?.downloadedAt ?? null,
@@ -5258,7 +5258,7 @@ export async function discoverWishListArtistAlbums(wishListItemId: number): Prom
               trackCount: album.tracks,
               recordType: "album",
               explicit: false,
-              deezerUrl: `https://www.deezer.com/album/${album.id}`,
+              deezerUrl: `https://tidal.com/browse/album/${album.id}`,
               matchScore: 100,
               matchLevel: "exact" as const,
               downloadedAt: receipt?.downloadedAt ?? null,
@@ -5324,7 +5324,7 @@ export async function downloadDeemixAlbum(input: DeemixAlbumDownloadRequest): Pr
         requestId: input.requestId,
         albumId: input.albumId,
         phase: "metadata",
-        message: "Validating Deezer and loading album metadata…",
+        message: "Validating Tidal and loading album metadata…",
         currentTrack: null,
         completedTracks: 0,
         totalTracks: 10,

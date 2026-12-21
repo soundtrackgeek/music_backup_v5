@@ -1372,8 +1372,8 @@ export function LibraryCompletionWorkspace({
                       <strong>Find a download</strong>
                       <p>
                         {deemixUnavailable
-                          ? "Deemix can't search Deezer any more. Add the album to the Wish List and search Soulseek or Usenet there."
-                          : "Search Deemix now, then use the Wish List for download controls."}
+                          ? "Tidal search is unavailable. Add the album to the Wish List and search Soulseek or Usenet there."
+                          : "Search Tidal now, then use the Wish List for download controls."}
                       </p>
                     </div>
                   </div>
@@ -1385,7 +1385,7 @@ export function LibraryCompletionWorkspace({
                     onClick={() => void checkDeemix()}
                   >
                     <Search size={15} />
-                    <span>{isCheckingDeemix ? "Searching" : "Check Deemix"}</span>
+                    <span>{isCheckingDeemix ? "Searching" : "Check Tidal"}</span>
                   </button>
                   {deemixResult ? (
                     <div className="completion-deemix-result" aria-live="polite">
@@ -1399,7 +1399,7 @@ export function LibraryCompletionWorkspace({
                 <footer className="completion-provider-strip">
                   <span><i className="on" /> MusicBrainz <small>{verificationBatch?.state === "running" && currentVerificationItem?.provider === "musicbrainz" ? "Checking first" : "Primary verifier"}</small></span>
                   <span><i className={discogsStatus?.configured ? "on" : ""} /> Discogs <small>{verificationBatch?.state === "running" && currentVerificationItem?.provider === "discogs" ? "Fallback active" : discogsStatus?.configured ? "Fallback ready" : "Configure in Settings"}</small></span>
-                  <span><i className={deemixResult ? "on" : ""} /> Deemix <small>{deemixUnavailable ? "Unavailable" : deemixResult ? "Ready" : "Idle"}</small></span>
+                  <span><i className={deemixResult ? "on" : ""} /> Tidal <small>{deemixUnavailable ? "Unavailable" : deemixResult ? "Ready" : "Idle"}</small></span>
                 </footer>
               </>
             ) : (

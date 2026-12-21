@@ -22,7 +22,7 @@ export function openUrl(url: string) {
 
 export async function selectDirectory(
   defaultPath?: string,
-  title = "Choose Deemix download folder",
+  title = "Choose Tidal download folder",
 ) {
   const selected = await tauriOpenDialog({
     directory: true,

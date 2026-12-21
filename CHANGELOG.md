@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.235.0] - 2026-12-21
+
+### Changed
+
+- Replaced Deezer downloads with Tidal browser sign-in, album matching and tagged FLAC or MP3 output. Each app stores its own session. Existing folders and receipts are preserved. Requires the Tidal helper and FFmpeg.
+
 ## [0.234.0] - 2026-12-21
 
 ### Changed

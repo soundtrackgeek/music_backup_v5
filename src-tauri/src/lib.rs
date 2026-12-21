@@ -290,7 +290,7 @@ async fn test_openai_connection() -> Result<ai::AiConnectionTest, String> {
 async fn get_deemix_credential_status() -> Result<deemix::DeemixCredentialStatus, String> {
     tauri::async_runtime::spawn_blocking(deemix::credential_status)
         .await
-        .map_err(|error| format!("Deemix credential status task failed: {error}"))?
+        .map_err(|error| format!("Tidal credential status task failed: {error}"))?
         .map_err(|error| error.to_string())
 }
 
@@ -300,7 +300,7 @@ async fn get_deemix_credential_status() -> Result<deemix::DeemixCredentialStatus
 async fn save_deemix_arl(arl: String) -> Result<deemix::DeemixConnectionTest, String> {
     tauri::async_runtime::spawn_blocking(move || deemix::save_arl(arl))
         .await
-        .map_err(|error| format!("Deemix credential save task failed: {error}"))?
+        .map_err(|error| format!("Tidal credential save task failed: {error}"))?
         .map_err(|error| error.to_string())
 }
 
@@ -310,7 +310,7 @@ async fn save_deemix_arl(arl: String) -> Result<deemix::DeemixConnectionTest, St
 async fn delete_deemix_arl() -> Result<deemix::DeemixCredentialStatus, String> {
     tauri::async_runtime::spawn_blocking(deemix::delete_arl)
         .await
-        .map_err(|error| format!("Deemix credential removal task failed: {error}"))?
+        .map_err(|error| format!("Tidal credential removal task failed: {error}"))?
         .map_err(|error| error.to_string())
 }
 
@@ -320,18 +320,18 @@ async fn delete_deemix_arl() -> Result<deemix::DeemixCredentialStatus, String> {
 async fn test_deemix_connection() -> Result<deemix::DeemixConnectionTest, String> {
     tauri::async_runtime::spawn_blocking(deemix::test_connection)
         .await
-        .map_err(|error| format!("Deemix connection task failed: {error}"))?
+        .map_err(|error| format!("Tidal connection task failed: {error}"))?
         .map_err(|error| error.to_string())
 }
 
-/// Whether Deemix can still use Deezer's public API (it closes in January 2027).
+/// Whether the local Tidal helper is installed.
 #[cfg(not(test))]
 #[tauri::command]
 #[specta::specta]
 async fn get_deemix_public_api_status() -> Result<deemix::DeemixPublicApiStatus, String> {
     tauri::async_runtime::spawn_blocking(deemix::public_api_status)
         .await
-        .map_err(|error| format!("Deemix status task failed: {error}"))
+        .map_err(|error| format!("Tidal status task failed: {error}"))
 }
 
 #[cfg(not(test))]
@@ -599,7 +599,7 @@ async fn search_deemix_albums(
 ) -> Result<deemix::DeemixAlbumSearchResponse, String> {
     tauri::async_runtime::spawn_blocking(move || deemix::search_albums(input))
         .await
-        .map_err(|error| format!("Deemix album search task failed: {error}"))?
+        .map_err(|error| format!("Tidal album search task failed: {error}"))?
         .map_err(|error| error.to_string())
 }
 
@@ -614,7 +614,7 @@ async fn download_deemix_album(
         deemix_download::download_album_for_app(&app, input)
     })
     .await
-    .map_err(|error| format!("Deemix album download task failed: {error}"))?
+    .map_err(|error| format!("Tidal album download task failed: {error}"))?
     .map_err(|error| error.to_string())
 }
 
@@ -629,7 +629,7 @@ async fn preflight_deemix_album_download(
         deemix_download::preflight_album_for_app(&app, input)
     })
     .await
-    .map_err(|error| format!("Deemix album preflight task failed: {error}"))?
+    .map_err(|error| format!("Tidal album preflight task failed: {error}"))?
     .map_err(|error| error.to_string())
 }
 

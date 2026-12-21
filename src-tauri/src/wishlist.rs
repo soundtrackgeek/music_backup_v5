@@ -451,8 +451,8 @@ pub struct WishListArtistAlbumDiscoveryResponse {
     pub albums: Vec<WishListArtistAlbumDiscoveryRow>,
     pub album_summary: WishListArtistAlbumSummary,
     pub searched_at: String,
-    /// Why no album was matched with Deemix, when Deemix could not search at all (Deezer's
-    /// public API has closed, or the stored ARL is missing or rejected). The MusicBrainz albums
+    /// Reason Tidal search was unavailable, for example a missing sign-in.
+    /// The MusicBrainz albums
     /// and their Soulseek and Usenet actions are still listed.
     pub deemix_unavailable: Option<String>,
 }
@@ -1120,16 +1120,16 @@ fn download_receipt_for_release(
         },
     )
     .optional()
-    .context("Could not load the Deemix download receipt")
+    .context("Could not load the Tidal download receipt")
 }
 
-/// The short reason shown on each album row when Deemix could not search.
+/// The short reason shown on each album row when Tidal could not search.
 #[cfg(not(test))]
 fn unavailable_row_label() -> String {
     if crate::deemix::public_api_closed() {
         crate::deemix::PUBLIC_API_UNAVAILABLE_SHORT.to_string()
     } else {
-        "Deemix unavailable".to_string()
+        "Tidal unavailable".to_string()
     }
 }
 
@@ -1151,7 +1151,7 @@ pub fn discover_artist_albums_for_app(
         .clone()
         .context("This artist has no MusicBrainz ID to verify official albums.")?;
 
-    // Deemix matching is optional: when it can't search, the albums are still listed.
+    // Tidal matching is optional: when it can't search, the albums are still listed.
     let mut deemix_unavailable = if crate::deemix::public_api_closed() {
         Some(crate::deemix::PUBLIC_API_UNAVAILABLE.to_string())
     } else {
@@ -1193,7 +1193,7 @@ pub fn discover_artist_albums_for_app(
             );
             match search {
                 Ok(response) => (response.matches, None),
-                // Closed mid-run: the remaining albums skip Deezer instead of each failing.
+                // Closed mid-run: the remaining albums skip Tidal instead of each failing.
                 Err(_) if crate::deemix::public_api_closed() => {
                     deemix_unavailable = Some(crate::deemix::PUBLIC_API_UNAVAILABLE.to_string());
                     (Vec::new(), Some(unavailable_row_label()))

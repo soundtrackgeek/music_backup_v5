@@ -31,7 +31,7 @@ const connectedAccount = {
   country: "NO",
   canStreamHq: true,
   canStreamLossless: true,
-  message: "Connected to Deezer. Lossless streaming is available.",
+  message: "Connected to Tidal. Lossless streaming is available.",
 };
 
 describe("DeemixSettingsPanel", () => {
@@ -53,32 +53,28 @@ describe("DeemixSettingsPanel", () => {
     deleteDeemixArl.mockResolvedValue({ configured: false, source: "none" });
   });
 
-  it("says when Deezer's public API has closed", async () => {
+  it("says when Tidal's public API has closed", async () => {
     getDeemixPublicApiStatus.mockResolvedValue({
       available: false,
-      message: "Deezer's public API is unavailable (Deezer closes it in January 2027), so Deemix can't search or download.",
+      message: "Tidal helper is unavailable, so Tidal can't search or download.",
       checkedAt: "2026-12-21T00:00:00Z",
     });
     render(<DeemixSettingsPanel />);
     expect(
-      await screen.findByText(/Deezer's public API is unavailable/),
+      await screen.findByText(/Tidal helper is unavailable/),
     ).toBeInTheDocument();
   });
 
-  it("validates and saves an ARL without displaying it again", async () => {
+  it("starts browser sign-in without collecting secrets", async () => {
     render(<DeemixSettingsPanel />);
-    await screen.findByText("No Deezer ARL configured");
+    await screen.findByText("Not signed in to Tidal");
 
-    const input = screen.getByLabelText("Deezer ARL");
-    const arl = "ab".repeat(48);
-    fireEvent.change(input, { target: { value: arl } });
-    fireEvent.click(screen.getByRole("button", { name: "Save & test" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in to Tidal" }));
 
-    await waitFor(() => expect(saveDeemixArl).toHaveBeenCalledWith(arl));
+    await waitFor(() => expect(saveDeemixArl).toHaveBeenCalledWith(""));
     expect(await screen.findByText("Paid account")).toBeInTheDocument();
     expect(screen.getByText(/Lossless available/)).toBeInTheDocument();
-    expect(input).toHaveValue("");
-    expect(screen.queryByText(arl)).not.toBeInTheDocument();
+    expect(document.querySelector("input[type=password]")).toBeNull();
   });
 
   it("tests and removes an existing stored ARL", async () => {
@@ -87,14 +83,14 @@ describe("DeemixSettingsPanel", () => {
       source: "windowsCredentialManager",
     });
     render(<DeemixSettingsPanel />);
-    await screen.findByText(/ARL stored securely/);
+    await screen.findByText(/Tidal session stored securely/);
 
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
     expect(await screen.findByText("Paid account")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove ARL" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(deleteDeemixArl).toHaveBeenCalled());
-    expect(await screen.findByText("Stored Deemix ARL removed.")).toBeInTheDocument();
+    expect(await screen.findByText("Signed out of Tidal.")).toBeInTheDocument();
   });
 
   it("selects and clears the future download folder", async () => {
@@ -105,7 +101,7 @@ describe("DeemixSettingsPanel", () => {
         onDownloadPathChange={onDownloadPathChange}
       />,
     );
-    await screen.findByText("No Deezer ARL configured");
+    await screen.findByText("Not signed in to Tidal");
 
     fireEvent.click(screen.getByRole("button", { name: "Browse" }));
     await waitFor(() =>
@@ -115,14 +111,14 @@ describe("DeemixSettingsPanel", () => {
     );
     expect(onDownloadPathChange).toHaveBeenCalledWith("D:\\Music\\Incoming");
     expect(
-      await screen.findByText("Deemix download folder saved."),
+      await screen.findByText("Tidal download folder saved."),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(onDownloadPathChange).toHaveBeenCalledWith(""));
   });
 
-  it("saves FLAC, fallback, and album-folder organization preferences", async () => {
+  it("saves FLAC and album-folder organization preferences", async () => {
     const onQualityChange = vi.fn().mockResolvedValue(true);
     const onFallbackChange = vi.fn().mockResolvedValue(true);
     const onOrganizationChange = vi.fn().mockResolvedValue(true);
@@ -135,19 +131,14 @@ describe("DeemixSettingsPanel", () => {
         onOrganizationChange={onOrganizationChange}
       />,
     );
-    await screen.findByText("No Deezer ARL configured");
+    await screen.findByText("Not signed in to Tidal");
 
-    fireEvent.change(screen.getByLabelText("Deemix audio quality"), {
+    fireEvent.change(screen.getByLabelText("Tidal audio quality"), {
       target: { value: "flac" },
     });
     await waitFor(() => expect(onQualityChange).toHaveBeenCalledWith("flac"));
 
-    fireEvent.change(screen.getByLabelText("Deemix quality fallback"), {
-      target: { value: "exact" },
-    });
-    await waitFor(() => expect(onFallbackChange).toHaveBeenCalledWith(false));
-
-    fireEvent.change(screen.getByLabelText("Deemix folder organization"), {
+    fireEvent.change(screen.getByLabelText("Tidal folder organization"), {
       target: { value: "artist_album_year_folders" },
     });
     await waitFor(() =>

@@ -17,13 +17,13 @@ export function normalizeAllowedExternalUrl(url: string) {
     MUSICBRAINZ_PATH_PREFIXES.some((prefix) =>
       parsedUrl.pathname.startsWith(prefix),
     );
-  const isAllowedDeezerAlbumUrl =
-    parsedUrl.origin === "https://www.deezer.com" &&
-    /^\/album\/\d+\/?$/.test(parsedUrl.pathname);
+  const isAllowedTidalAlbumUrl =
+    parsedUrl.origin === "https://tidal.com" &&
+    /^\/browse\/album\/\d+\/?$/.test(parsedUrl.pathname);
 
-  if (!isAllowedMusicBrainzUrl && !isAllowedDeezerAlbumUrl) {
+  if (!isAllowedMusicBrainzUrl && !isAllowedTidalAlbumUrl) {
     throw new Error(
-      "Only supported MusicBrainz pages and numeric Deezer album URLs can be opened from this view.",
+      "Only supported MusicBrainz pages and numeric Tidal album URLs can be opened from this view.",
     );
   }
 

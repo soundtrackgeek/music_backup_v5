@@ -1021,7 +1021,7 @@ function WishListGroup({
                 {!isArtist && item.downloadedAt ? (
                   <span
                     className="wish-list-downloaded-badge"
-                    title={item.downloadedPath ?? "Downloaded with Deemix"}
+                    title={item.downloadedPath ?? "Downloaded with Tidal"}
                   >
                     <CheckCircle2 size={13} aria-hidden="true" />
                     Downloaded
@@ -1038,14 +1038,14 @@ function WishListGroup({
                   title={
                     isArtist
                       ? deemixUnavailable
-                        ? "Find official albums with MusicBrainz (Deemix is unavailable)"
-                        : "Find official albums with MusicBrainz and Deemix"
-                      : deemixUnavailable ?? "Search with Deemix"
+                        ? "Find official albums with MusicBrainz (Tidal is unavailable)"
+                        : "Find official albums with MusicBrainz and Tidal"
+                      : deemixUnavailable ?? "Search with Tidal"
                   }
                   aria-label={
                     isArtist
-                      ? `Search ${item.title} official albums with Deemix`
-                      : `Search ${item.title} with Deemix`
+                      ? `Search ${item.title} official albums with Tidal`
+                      : `Search ${item.title} with Tidal`
                   }
                   disabled={
                     searchingId !== null ||
@@ -1997,7 +1997,7 @@ export function WishListWorkspace() {
       setQueueNotice(
         `${queued} ${queued === 1 ? "album" : "albums"} added to the queue` +
           `${skippedDownloaded ? ` · ${skippedDownloaded} already acquired` : ""}` +
-          `${skippedUnmatched ? ` · ${skippedUnmatched} without a Deezer match` : ""}.`,
+          `${skippedUnmatched ? ` · ${skippedUnmatched} without a Tidal match` : ""}.`,
       );
     } catch (queueError) {
       setError(queueError instanceof Error ? queueError.message : String(queueError));
@@ -2338,7 +2338,7 @@ export function WishListWorkspace() {
                 <Search size={18} aria-hidden="true" />
               </span>
               <div>
-                <h2>Deemix matches</h2>
+                <h2>Tidal matches</h2>
                 <p>
                   {searchedItem.artist} · {searchedItem.title}
                   {searchedItem.year ? ` · ${searchedItem.year}` : ""}
@@ -2348,8 +2348,8 @@ export function WishListWorkspace() {
             <button
               className="icon-button"
               type="button"
-              title="Close Deemix results"
-              aria-label="Close Deemix results"
+              title="Close Tidal results"
+              aria-label="Close Tidal results"
               onClick={() => {
                 setSearchedItem(null);
                 setDeemixResults(null);
@@ -2362,7 +2362,7 @@ export function WishListWorkspace() {
           {searchingId === searchedItem.id ? (
             <div className="deemix-search-state">
               <RefreshCw size={19} className="spin" aria-hidden="true" />
-              <span>Validating the stored ARL and searching Deezer…</span>
+              <span>Searching Tidal…</span>
             </div>
           ) : deemixResults?.matches.length ? (
             <div className="deemix-match-list">
@@ -2431,7 +2431,7 @@ export function WishListWorkspace() {
                         onClick={() => void openUrl(match.deezerUrl)}
                       >
                         <ExternalLink size={15} />
-                        <span>Open in Deezer</span>
+                        <span>Open in Tidal</span>
                       </button>
                     </div>
                   </article>
@@ -2441,7 +2441,7 @@ export function WishListWorkspace() {
           ) : deemixResults ? (
             <div className="deemix-search-state empty">
               <Search size={19} aria-hidden="true" />
-              <strong>No Deezer album matches found</strong>
+              <strong>No Tidal album matches found</strong>
               <span>This wish remains on the list for another provider.</span>
             </div>
           ) : null}
@@ -2574,7 +2574,7 @@ export function WishListWorkspace() {
               <div>
                 <h2>Albums found</h2>
                 <p>
-                  {artistDiscovery.artist} · {artistDiscovery.officialAlbumCount} official MusicBrainz {artistDiscovery.officialAlbumCount === 1 ? "album" : "albums"} · {artistDiscovery.deemixUnavailable ? "Deezer not searched" : `${artistDiscovery.matchedAlbumCount} with Deezer matches`}
+                  {artistDiscovery.artist} · {artistDiscovery.officialAlbumCount} official MusicBrainz {artistDiscovery.officialAlbumCount === 1 ? "album" : "albums"} · {artistDiscovery.deemixUnavailable ? "Tidal not searched" : `${artistDiscovery.matchedAlbumCount} with Tidal matches`}
                   {` · ${missingAlbumLabel(artistDiscovery.albumSummary.missingAlbumCount)}`}
                 </p>
               </div>
@@ -2597,7 +2597,7 @@ export function WishListWorkspace() {
                   <ListPlus size={15} />
                 )}
                 <span>
-                  {isQueueingAll ? "Checking folders" : "Download all with Deemix"}
+                  {isQueueingAll ? "Checking folders" : "Download all with Tidal"}
                 </span>
               </button>
               <button
@@ -2623,7 +2623,7 @@ export function WishListWorkspace() {
           ) : null}
           {artistDiscovery.deemixUnavailable && artistDiscovery.deemixUnavailable !== deemixUnavailable ? (
             <p className="artist-albums-limit-note">
-              Deemix was skipped: {artistDiscovery.deemixUnavailable}
+              Tidal was skipped: {artistDiscovery.deemixUnavailable}
             </p>
           ) : null}
           {queueNotice ? <p className="artist-albums-queue-notice" role="status">{queueNotice}</p> : null}
@@ -2675,7 +2675,7 @@ export function WishListWorkspace() {
                             {match.trackCount ? ` · ${match.trackCount} tracks` : ""}
                           </span>
                           <small>
-                            Deezer · {match.matchScore}% match
+                            Tidal · {match.matchScore}% match
                             {album.deemixMatches.length > 1
                               ? ` · ${album.deemixMatches.length - 1} alternative ${album.deemixMatches.length === 2 ? "match" : "matches"}`
                               : ""}
@@ -2685,7 +2685,7 @@ export function WishListWorkspace() {
                     ) : (
                       <div className="artist-album-no-match">
                         <Search size={16} aria-hidden="true" />
-                        <span>{album.deemixError ?? "No Deezer match found"}</span>
+                        <span>{album.deemixError ?? "No Tidal match found"}</span>
                       </div>
                     )}
                   </div>
@@ -2702,7 +2702,7 @@ export function WishListWorkspace() {
                     {album.downloadedAt ? (
                       <span
                         className="wish-list-downloaded-badge"
-                        title={album.downloadedPath ?? "Downloaded with Deemix"}
+                        title={album.downloadedPath ?? "Downloaded with Tidal"}
                       >
                         <CheckCircle2 size={13} aria-hidden="true" />
                         Downloaded
@@ -2718,7 +2718,7 @@ export function WishListWorkspace() {
                           deemixUnavailable !== null
                         }
                         title={deemixUnavailable ?? undefined}
-                        aria-label={`Download ${album.title} with Deemix`}
+                        aria-label={`Download ${album.title} with Tidal`}
                         onClick={() => void requestDownload(match, context)}
                       >
                         {status === "downloading" ? (
@@ -2730,14 +2730,14 @@ export function WishListWorkspace() {
                         )}
                         <span>
                           {status === "downloading"
-                            ? "Deemix downloading"
+                            ? "Tidal downloading"
                             : status === "queued"
-                              ? "Deemix queued"
+                              ? "Tidal queued"
                               : album.downloadedAt
-                                ? "Deemix again"
+                                ? "Tidal again"
                                 : album.inLibrary
-                                  ? "Deemix copy"
-                                : "Download with Deemix"}
+                                  ? "Tidal copy"
+                                : "Download with Tidal"}
                         </span>
                       </button>
                     ) : null}
@@ -2912,7 +2912,7 @@ export function WishListWorkspace() {
           <div className="deemix-search-state">
             <RefreshCw size={19} className="spin" aria-hidden="true" />
             <span>
-              Checking official MusicBrainz albums and matching them with Deemix…
+              Checking official MusicBrainz albums and matching them with Tidal…
             </span>
           </div>
         </section>
@@ -3071,7 +3071,7 @@ export function WishListWorkspace() {
       ) : null}
 
       {downloadQueue.length ? (
-        <section className="deemix-download-queue" aria-label="Deemix download queue">
+        <section className="deemix-download-queue" aria-label="Tidal download queue">
           <header>
             <div>
               <ListPlus size={18} aria-hidden="true" />
@@ -3130,7 +3130,7 @@ export function WishListWorkspace() {
                 ) : null}
               </div>
               <progress
-                aria-label="Deemix album download progress"
+                aria-label="Tidal album download progress"
                 max={Math.max(downloadProgress.totalTracks, 1)}
                 value={downloadProgress.completedTracks}
               />

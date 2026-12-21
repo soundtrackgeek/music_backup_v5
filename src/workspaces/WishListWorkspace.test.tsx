@@ -33,7 +33,7 @@ const searchUsenet = vi.fn();
 const searchWishListMusicBrainz = vi.fn();
 const getDeemixPublicApiStatus = vi.fn();
 const deezerClosed =
-  "Deezer's public API is unavailable (Deezer closes it in January 2027), so Deemix can't search or download. Soulseek and Usenet still work.";
+  "Tidal helper is unavailable, so Tidal can't search or download. Soulseek and Usenet still work.";
 let soulseekTransferListener:
   | ((snapshot: SoulseekTransferQueue) => void)
   | null = null;
@@ -90,7 +90,7 @@ function match(id: string, title: string, year: number) {
     trackCount: 10,
     recordType: "album",
     explicit: false,
-    deezerUrl: `https://www.deezer.com/album/${id}`,
+    deezerUrl: `https://tidal.com/browse/album/${id}`,
     matchScore: 100,
     matchLevel: "exact",
     downloadedAt: null,
@@ -748,7 +748,7 @@ describe("WishListWorkspace", () => {
     render(<WishListWorkspace />);
     await screen.findByText("Release");
 
-    fireEvent.click(screen.getByLabelText("Search Release with Deemix"));
+    fireEvent.click(screen.getByLabelText("Search Release with Tidal"));
     await screen.findByText("Release (2017 Remaster)");
     fireEvent.click(
       screen.getByRole("button", { name: "Download Release (2017 Remaster)" }),
@@ -770,7 +770,7 @@ describe("WishListWorkspace", () => {
     expect(screen.getAllByText("Downloaded").length).toBeGreaterThan(0);
   });
 
-  it("turns Deemix actions off when Deezer's public API has closed", async () => {
+  it("turns Tidal actions off when Tidal's public API has closed", async () => {
     getDeemixPublicApiStatus.mockResolvedValue({
       available: false,
       message: deezerClosed,
@@ -780,21 +780,21 @@ describe("WishListWorkspace", () => {
     await screen.findByText("Release");
 
     expect(await screen.findByText(deezerClosed)).toBeInTheDocument();
-    const deemixSearch = screen.getByLabelText("Search Release with Deemix");
+    const deemixSearch = screen.getByLabelText("Search Release with Tidal");
     expect(deemixSearch).toBeDisabled();
     expect(deemixSearch).toHaveAttribute("title", deezerClosed);
     expect(screen.getByLabelText("Search Release with Usenet")).toBeEnabled();
     expect(
-      screen.getByLabelText("Search Pet Shop Boys official albums with Deemix"),
+      screen.getByLabelText("Search Pet Shop Boys official albums with Tidal"),
     ).toBeEnabled();
   });
 
-  it("turns Deemix actions off when a search finds Deezer's public API closed", async () => {
+  it("turns Tidal actions off when a search finds Tidal's public API closed", async () => {
     searchDeemixAlbums.mockRejectedValueOnce(new Error(deezerClosed));
     render(<WishListWorkspace />);
     await screen.findByText("Release");
 
-    const deemixSearch = screen.getByLabelText("Search Release with Deemix");
+    const deemixSearch = screen.getByLabelText("Search Release with Tidal");
     fireEvent.click(deemixSearch);
 
     await waitFor(() => expect(deemixSearch).toBeDisabled());
@@ -990,7 +990,7 @@ describe("WishListWorkspace", () => {
     await screen.findByText("Pet Shop Boys");
     fireEvent.click(
       screen.getByLabelText(
-        "Search Pet Shop Boys official albums with Deemix",
+        "Search Pet Shop Boys official albums with Tidal",
       ),
     );
     const albumsHeading = await screen.findByRole("heading", { name: "Albums found" });
@@ -1006,7 +1006,7 @@ describe("WishListWorkspace", () => {
     expect(screen.queryByRole("region", { name: "Soulseek download queue" })).not.toBeInTheDocument();
   });
 
-  it("completes the download with a warning when Deezer has no artwork", async () => {
+  it("completes the download with a warning when Tidal has no artwork", async () => {
     downloadDeemixAlbum.mockResolvedValueOnce({
       requestId: "no-cover-request",
       albumId: "123",
@@ -1016,14 +1016,14 @@ describe("WishListWorkspace", () => {
       quality: "mp3_320",
       destinationPath: "D:\\Music\\Pet Shop Boys - Release (2017 Remaster) (2002)",
       coverPath: null,
-      warning: "Downloaded without artwork because Deezer did not provide an album image.",
+      warning: "Downloaded without artwork because Tidal did not provide an album image.",
       trackCount: 10,
       completedAt: "2026-07-26T12:30:00Z",
     });
     render(<WishListWorkspace />);
     await screen.findByText("Release");
 
-    fireEvent.click(screen.getByLabelText("Search Release with Deemix"));
+    fireEvent.click(screen.getByLabelText("Search Release with Tidal"));
     await screen.findByText("Release (2017 Remaster)");
     fireEvent.click(
       screen.getByRole("button", { name: "Download Release (2017 Remaster)" }),
@@ -1032,7 +1032,7 @@ describe("WishListWorkspace", () => {
     expect(await screen.findByText("Downloaded and tagged 10 tracks")).toBeInTheDocument();
     expect(
       screen.getAllByText(
-        "Downloaded without artwork because Deezer did not provide an album image.",
+        "Downloaded without artwork because Tidal did not provide an album image.",
         { exact: false },
       ).length,
     ).toBeGreaterThan(0);
@@ -1040,7 +1040,7 @@ describe("WishListWorkspace", () => {
     expect(screen.queryByText(/1 failed/)).not.toBeInTheDocument();
   });
 
-  it("keeps an active Deemix download visible after the Wish List remounts", async () => {
+  it("keeps an active Tidal download visible after the Wish List remounts", async () => {
     let finishDownload: (() => void) | null = null;
     downloadDeemixAlbum.mockImplementationOnce(
       (input: {
@@ -1070,7 +1070,7 @@ describe("WishListWorkspace", () => {
 
     const firstVisit = render(<WishListWorkspace />);
     await screen.findByText("Release");
-    fireEvent.click(screen.getByLabelText("Search Release with Deemix"));
+    fireEvent.click(screen.getByLabelText("Search Release with Tidal"));
     await screen.findByText("Release (2017 Remaster)");
     fireEvent.click(
       screen.getByRole("button", { name: "Download Release (2017 Remaster)" }),
@@ -1096,11 +1096,11 @@ describe("WishListWorkspace", () => {
     render(<WishListWorkspace />);
 
     expect(
-      await screen.findByRole("region", { name: "Deemix download queue" }),
+      await screen.findByRole("region", { name: "Tidal download queue" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Downloading track 5 of 10…")).toHaveLength(2);
     expect(
-      screen.getByRole("progressbar", { name: "Deemix album download progress" }),
+      screen.getByRole("progressbar", { name: "Tidal album download progress" }),
     ).toHaveAttribute("value", "4");
 
     act(() => finishDownload?.());
@@ -1117,7 +1117,7 @@ describe("WishListWorkspace", () => {
     });
     render(<WishListWorkspace />);
     await screen.findByText("Release");
-    fireEvent.click(screen.getByLabelText("Search Release with Deemix"));
+    fireEvent.click(screen.getByLabelText("Search Release with Tidal"));
     await screen.findByText("Release (2017 Remaster)");
     fireEvent.click(
       screen.getByRole("button", { name: "Download Release (2017 Remaster)" }),
@@ -1173,18 +1173,18 @@ describe("WishListWorkspace", () => {
     await screen.findByText("Pet Shop Boys");
     fireEvent.click(
       screen.getByLabelText(
-        "Search Pet Shop Boys official albums with Deemix",
+        "Search Pet Shop Boys official albums with Tidal",
       ),
     );
 
     expect(await screen.findByRole("heading", { name: "Albums found" })).toBeInTheDocument();
     expect(discoverWishListArtistAlbums).toHaveBeenCalledWith(1);
     fireEvent.click(
-      screen.getByRole("button", { name: "Download Please with Deemix" }),
+      screen.getByRole("button", { name: "Download Please with Tidal" }),
     );
     await waitFor(() => expect(downloadDeemixAlbum).toHaveBeenCalledTimes(1));
     fireEvent.click(
-      screen.getByRole("button", { name: "Download Actually with Deemix" }),
+      screen.getByRole("button", { name: "Download Actually with Tidal" }),
     );
     expect(await screen.findByText("Waiting for the current album")).toBeInTheDocument();
 
@@ -1202,12 +1202,12 @@ describe("WishListWorkspace", () => {
     );
   });
 
-  it("only searches Deemix during artist discovery and searches Soulseek on demand", async () => {
+  it("only searches Tidal during artist discovery and searches Soulseek on demand", async () => {
     render(<WishListWorkspace />);
     await screen.findByText("Pet Shop Boys");
     fireEvent.click(
       screen.getByLabelText(
-        "Search Pet Shop Boys official albums with Deemix",
+        "Search Pet Shop Boys official albums with Tidal",
       ),
     );
     await screen.findByRole("heading", { name: "Albums found" });
@@ -1233,7 +1233,7 @@ describe("WishListWorkspace", () => {
     );
     expect(searchSoulseekAlbum).toHaveBeenCalledTimes(1);
     expect(
-      screen.getByRole("button", { name: "Download Please with Deemix" }),
+      screen.getByRole("button", { name: "Download Please with Tidal" }),
     ).toBeInTheDocument();
 
     const sources = await screen.findByRole("region", {
@@ -1271,7 +1271,7 @@ describe("WishListWorkspace", () => {
     await screen.findByText("Pet Shop Boys");
     fireEvent.click(
       screen.getByLabelText(
-        "Search Pet Shop Boys official albums with Deemix",
+        "Search Pet Shop Boys official albums with Tidal",
       ),
     );
     await screen.findByRole("heading", { name: "Albums found" });
@@ -1320,13 +1320,13 @@ describe("WishListWorkspace", () => {
     await screen.findByText("Pet Shop Boys");
     fireEvent.click(
       screen.getByLabelText(
-        "Search Pet Shop Boys official albums with Deemix",
+        "Search Pet Shop Boys official albums with Tidal",
       ),
     );
     await screen.findByRole("heading", { name: "Albums found" });
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Download all with Deemix" }),
+      screen.getByRole("button", { name: "Download all with Tidal" }),
     );
 
     await waitFor(() => expect(downloadDeemixAlbum).toHaveBeenCalledTimes(2));

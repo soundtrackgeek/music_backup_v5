@@ -240,7 +240,7 @@ export const commands = {
 	saveDeemixArl: (arl: string) => __TAURI_INVOKE<DeemixConnectionTest>("save_deemix_arl", { arl }),
 	deleteDeemixArl: () => __TAURI_INVOKE<DeemixCredentialStatus>("delete_deemix_arl"),
 	testDeemixConnection: () => __TAURI_INVOKE<DeemixConnectionTest>("test_deemix_connection"),
-	/**  Whether Deemix can still use Deezer's public API (it closes in January 2027). */
+	/**  Whether the local Tidal helper is installed. */
 	getDeemixPublicApiStatus: () => __TAURI_INVOKE<DeemixPublicApiStatus>("get_deemix_public_api_status"),
 	searchDeemixAlbums: (input: DeemixAlbumSearchRequest) => __TAURI_INVOKE<DeemixAlbumSearchResponse>("search_deemix_albums", { input }),
 	downloadDeemixAlbum: (input: DeemixAlbumDownloadRequest) => __TAURI_INVOKE<DeemixAlbumDownloadSummary>("download_deemix_album", { input }),
@@ -1921,7 +1921,6 @@ export type DeemixDownloadProgress = DeemixAlbumDownloadProgress;
 export type DeemixDownloadQuality = "mp3_128" | "mp3_320" | "flac";
 
 export type DeemixPublicApiStatus = {
-	/**  False once Deezer's public API answers like a closed API. */
 	available: boolean,
 	message: string | null,
 	checkedAt: string,
@@ -5615,8 +5614,8 @@ export type WishListArtistAlbumDiscoveryResponse = {
 	albumSummary: WishListArtistAlbumSummary,
 	searchedAt: string,
 	/**
-	 *  Why no album was matched with Deemix, when Deemix could not search at all (Deezer's
-	 *  public API has closed, or the stored ARL is missing or rejected). The MusicBrainz albums
+	 *  Reason Tidal search was unavailable, for example a missing sign-in.
+	 *  The MusicBrainz albums
 	 *  and their Soulseek and Usenet actions are still listed.
 	 */
 	deemixUnavailable: string | null,
