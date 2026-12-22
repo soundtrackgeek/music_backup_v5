@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.237.0] - 2026-12-22
+
+### Added
+
+- Each new Tidal album includes `tidal-receipt.json` with the original FLAC or AAC source and output quality for each saved track.
+
 ## [0.236.0] - 2026-12-21
 
 ### Added
