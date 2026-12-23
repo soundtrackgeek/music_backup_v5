@@ -954,23 +954,13 @@ fn extract_embedded_cover(
         Err(_) => return Ok(None),
     };
 
-    let mut fallback_picture = None;
-    let mut selected_picture = None;
-    for picture in tag.pictures() {
-        if fallback_picture.is_none() {
-            fallback_picture = Some(picture);
-        }
-        if picture.picture_type == PictureType::CoverFront {
-            selected_picture = Some(picture);
-            break;
-        }
-    }
-
-    let Some(picture) = selected_picture.or(fallback_picture) else {
-        return Ok(None);
-    };
-    let Some((extension, mime_type)) =
-        image_type_for_embedded_picture(&picture.mime_type, &picture.data)
+    // Front covers first, then any other picture, until one is usable.
+    let is_front = |picture: &&id3::frame::Picture| picture.picture_type == PictureType::CoverFront;
+    let Some((extension, mime_type, bytes)) = tag
+        .pictures()
+        .filter(is_front)
+        .chain(tag.pictures().filter(|picture| !is_front(picture)))
+        .find_map(|picture| archivable_picture(&picture.mime_type, &picture.data))
     else {
         return Ok(None);
     };
@@ -980,8 +970,37 @@ fn extract_embedded_cover(
         destination_path: cover_source_dir.join(format!("{folder_name}.{extension}")),
         extension,
         mime_type,
-        bytes: picture.data.clone(),
+        bytes,
     }))
+}
+
+/// The extension, MIME type and bytes to archive for an embedded picture. WebP
+/// becomes JPEG, because not every app that reads the archive can open WebP.
+fn archivable_picture(mime_type: &str, data: &[u8]) -> Option<(String, String, Vec<u8>)> {
+    // Checked by content first: tags sometimes give WebP data another type.
+    if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+        let jpeg = webp_to_jpeg(data).ok()?;
+        return Some(("jpg".to_string(), "image/jpeg".to_string(), jpeg));
+    }
+    let (extension, mime_type) = image_type_for_embedded_picture(mime_type, data)?;
+    Some((extension, mime_type, data.to_vec()))
+}
+
+fn webp_to_jpeg(data: &[u8]) -> image::ImageResult<Vec<u8>> {
+    let mut pixels =
+        image::load_from_memory_with_format(data, image::ImageFormat::WebP)?.into_rgba8();
+    // JPEG has no transparency, so show see-through areas on white.
+    for pixel in pixels.pixels_mut() {
+        let alpha = u32::from(pixel[3]);
+        for channel in 0..3 {
+            let blended = u32::from(pixel[channel]) * alpha + 255 * (255 - alpha);
+            pixel[channel] = (blended / 255) as u8;
+        }
+    }
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92)
+        .encode_image(&image::DynamicImage::ImageRgba8(pixels).into_rgb8())?;
+    Ok(jpeg)
 }
 
 fn representative_track_path(album: &AlbumCoverCandidate) -> Option<PathBuf> {
@@ -1219,6 +1238,79 @@ mod tests {
         assert!(!valid_musicbrainz_id(
             "48140466-cff6-3222-bd55-63c27e43190z"
         ));
+    }
+
+    fn webp(pixel: [u8; 4]) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(8, 8, image::Rgba(pixel))
+            .write_to(&mut bytes, image::ImageFormat::WebP)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    fn embedded_cover(pictures: &[(&str, PictureType, Vec<u8>)]) -> Option<(PathBuf, Vec<u8>)> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tag = Tag::new();
+        for (mime_type, picture_type, data) in pictures {
+            tag.add_frame(id3::frame::Picture {
+                mime_type: mime_type.to_string(),
+                picture_type: *picture_type,
+                description: String::new(),
+                data: data.clone(),
+            });
+        }
+        fs::write(dir.path().join("01.mp3"), []).unwrap();
+        tag.write_to_path(dir.path().join("01.mp3"), Version::Id3v23)
+            .unwrap();
+        let album = AlbumCoverCandidate {
+            album_id: "album".to_string(),
+            file_path: Some(dir.path().display().to_string()),
+            filename: Some("01.mp3".to_string()),
+        };
+        match extract_embedded_cover(&album, Path::new("archive")).unwrap()? {
+            CoverPayload::EmbeddedBytes {
+                destination_path,
+                extension,
+                mime_type,
+                bytes,
+                ..
+            } => {
+                assert_eq!((extension.as_str(), mime_type.as_str()), ("jpg", "image/jpeg"));
+                Some((destination_path, bytes))
+            }
+            CoverPayload::ArchiveFile { .. } => panic!("expected embedded art"),
+        }
+    }
+
+    #[test]
+    fn embedded_webp_front_cover_is_archived_as_jpeg() {
+        let small_jpeg = vec![0xff, 0xd8, 0xff, 0xd9];
+        // The WebP front cover wins over another JPEG, also when mislabelled.
+        for mime_type in ["image/webp", "image/jpeg"] {
+            let (path, bytes) = embedded_cover(&[
+                ("image/jpeg", PictureType::Other, small_jpeg.clone()),
+                (mime_type, PictureType::CoverFront, webp([200, 30, 30, 255])),
+            ])
+            .unwrap();
+            assert_eq!(path.extension().unwrap(), "jpg");
+            assert_eq!(image::guess_format(&bytes).unwrap(), image::ImageFormat::Jpeg);
+            let pixel = image::load_from_memory(&bytes).unwrap().into_rgb8()[(4, 4)];
+            assert!(pixel[0] > 180 && pixel[1] < 50, "{pixel:?}");
+        }
+        // Transparent art ends up on white.
+        let (_, bytes) =
+            embedded_cover(&[("image/webp", PictureType::CoverFront, webp([0, 0, 0, 0]))]).unwrap();
+        assert!(image::load_from_memory(&bytes).unwrap().into_rgb8()[(4, 4)][0] > 250);
+    }
+
+    #[test]
+    fn unusable_front_cover_falls_back_to_another_picture() {
+        let small_jpeg = vec![0xff, 0xd8, 0xff, 0xd9];
+        let broken = b"RIFF\x04\0\0\0WEBPnope".to_vec();
+        let front = ("image/webp", PictureType::CoverFront, broken);
+        assert!(embedded_cover(&[front.clone()]).is_none());
+        let other = ("image/jpeg", PictureType::Other, small_jpeg.clone());
+        assert_eq!(embedded_cover(&[front, other]).unwrap().1, small_jpeg);
     }
 
     #[test]

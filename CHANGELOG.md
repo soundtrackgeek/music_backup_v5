@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.237.1] - 2026-12-23
+
+### Fixed
+
+- Albums whose embedded front cover is a WebP image now get a cover. Cover import and Aurora intake skipped WebP without a message, even when the file also held a JPEG. WebP art is now saved to `AlbumCovers` as JPEG, so Aurora and Aurora NG can show it too, and an unreadable front cover falls back to the file's other pictures. The music files are not changed. For albums already in the library, run the cover import under **Imports** once with **Extract missing embedded MP3 covers into AlbumCovers** on.
+
 ## [0.237.0] - 2026-12-22
 
 ### Added
