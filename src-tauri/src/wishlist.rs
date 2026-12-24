@@ -565,10 +565,15 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WishListItem> {
         source: row.get(7)?,
         created_at: row.get(8)?,
         downloaded_deezer_album_id: row.get(9)?,
-        downloaded_path: row.get(10)?,
+        downloaded_path: row.get::<_, Option<String>>(10)?.map(shown_path),
         downloaded_at: row.get(11)?,
         artist_album_summary: None,
     })
+}
+
+/// Receipts keep the canonical `\\?\` path; people see the ordinary one.
+fn shown_path(path: String) -> String {
+    crate::folder_sync::display_path(std::path::Path::new(&path))
 }
 
 fn load_item(conn: &Connection, id: i64) -> Result<WishListItem> {
@@ -1114,7 +1119,7 @@ fn download_receipt_for_release(
         |row| {
             Ok(DownloadReceiptSummary {
                 deezer_album_id: row.get(0)?,
-                destination_path: row.get(1)?,
+                destination_path: shown_path(row.get(1)?),
                 completed_at: row.get(2)?,
             })
         },

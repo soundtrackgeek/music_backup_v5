@@ -848,12 +848,8 @@ pub(crate) fn is_book_adaptation_job(job: &str) -> bool {
 }
 
 fn parse_year(date_str: Option<&str>) -> Option<i32> {
-    let s = date_str?.trim();
-    if s.len() >= 4 {
-        s[..4].parse::<i32>().ok()
-    } else {
-        None
-    }
+    // `get`, not a slice: a slice panics when byte 4 falls inside a character.
+    date_str?.trim().get(..4)?.parse::<i32>().ok()
 }
 
 fn title_similarity_score(query_norm: &str, candidate_title: &str, original_title: Option<&str>) -> i32 {
@@ -3302,6 +3298,14 @@ pub async fn get_tmdb_score_albums(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn malformed_dates_have_no_year() {
+        assert_eq!(parse_year(Some("1987-05-01")), Some(1987));
+        for value in ["198\u{ff1f}-05", "87", ""] {
+            assert_eq!(parse_year(Some(value)), None, "{value}");
+        }
+    }
 
     #[test]
     fn cleans_soundtrack_and_season_suffixes() {

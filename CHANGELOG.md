@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.237.5] - 2026-12-24
+
+### Changed
+
+- Updated MapLibre GL, which draws the Music Map, from 6.0.0 to 6.23.1. This closes a critical cross-site scripting advisory (GHSA-jrc7-96c5-q579) in versions 6.0.0 to 6.4.0. The app's content security policy already blocked inline scripts.
+
+### Fixed
+
+- When replacing an album through Aurora intake fails at the point where the new copy takes the old one's place, the original folder is put back visible. It was put back still hidden, or, if hiding it had failed, not put back until the next recovery run. If the original can't be put back, the error now says where it is.
+- A malformed release date from MusicBrainz or TMDB can no longer crash the lookup. The album or score simply has no year.
+- Usenet downloads no longer flash console windows while UnRAR, PAR2 or the search for them runs.
+- Tidal download messages and the Wish List show ordinary folder paths instead of ones starting with `\\?\`.
+
 ## [0.237.4] - 2026-12-24
 
 ### Fixed

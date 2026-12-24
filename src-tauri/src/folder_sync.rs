@@ -2056,7 +2056,8 @@ fn normalized_path(path: &Path) -> String {
         .to_lowercase()
 }
 
-fn display_path(path: &Path) -> String {
+/// The path without the `\\?\` prefix that `canonicalize` adds on Windows.
+pub(crate) fn display_path(path: &Path) -> String {
     let value = path.display().to_string();
     if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")

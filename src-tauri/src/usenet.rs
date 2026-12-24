@@ -837,7 +837,7 @@ impl UsenetManager {
                     .context("Could not reset the Usenet extraction folder")?;
             }
             fs::create_dir_all(&extracted).context("Could not create the extraction folder")?;
-            let output = Command::new(&extractor)
+            let output = hidden_command(&extractor)
                 .arg("x")
                 .arg("-o+")
                 .arg("-y")
@@ -1855,13 +1855,26 @@ struct Par2Outcome {
     detail: String,
 }
 
+/// A helper program that does not flash a console window over the app.
+fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 fn run_par2(
     executable: &Path,
     operation: &str,
     reference: &Path,
     directory: &Path,
 ) -> Result<Par2Outcome> {
-    let mut command = Command::new(executable);
+    let mut command = hidden_command(executable);
     command
         .arg(operation)
         .arg("-q")
@@ -1919,7 +1932,7 @@ fn find_par2() -> Option<PathBuf> {
     if let Some(path) = explicit.into_iter().find(|path| path.is_file()) {
         return Some(path);
     }
-    let output = Command::new("where.exe").arg("par2.exe").output().ok()?;
+    let output = hidden_command("where.exe").arg("par2.exe").output().ok()?;
     output.status.success().then(|| {
         String::from_utf8_lossy(&output.stdout)
             .lines()
@@ -1936,7 +1949,7 @@ fn find_unrar() -> Option<PathBuf> {
     if let Some(path) = explicit.into_iter().find(|path| path.is_file()) {
         return Some(path);
     }
-    let output = Command::new("where.exe").arg("unrar.exe").output().ok()?;
+    let output = hidden_command("where.exe").arg("unrar.exe").output().ok()?;
     output
         .status
         .success()

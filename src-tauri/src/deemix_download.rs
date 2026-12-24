@@ -7,6 +7,7 @@ use metaflac::Tag as FlacTag;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use crate::folder_sync::display_path;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
@@ -278,13 +279,11 @@ fn preflight_for_connection(
         input.wish_list_item_id,
         input.musicbrainz_release_group_id.as_deref(),
     )? {
+        let shown = display_path(Path::new(&download.destination_path));
         return Ok(DeemixAlbumDownloadPreflight {
             already_downloaded: true,
-            message: format!(
-                "This album is already in the configured download folder: {}",
-                download.destination_path
-            ),
-            destination_path: Some(download.destination_path),
+            message: format!("This album is already in the configured download folder: {shown}"),
+            destination_path: Some(shown),
             downloaded_at: Some(download.downloaded_at),
         });
     }
@@ -309,9 +308,9 @@ fn preflight_for_connection(
             already_downloaded: true,
             message: format!(
                 "This album is already in the configured download folder: {}",
-                expected.display()
+                display_path(&expected)
             ),
-            destination_path: Some(expected.to_string_lossy().into_owned()),
+            destination_path: Some(display_path(&expected)),
             downloaded_at: Some(detected_at),
         });
     }
@@ -402,7 +401,7 @@ pub fn download_album_for_app(
     if destination.exists() {
         bail!(
             "The destination album folder already exists: {}. Existing files were not changed.",
-            destination.display()
+            display_path(&destination)
         );
     }
 
@@ -435,7 +434,7 @@ pub fn download_album_for_app(
                 .context("Could not finalize the downloaded album folder")?;
             let cover_path = cover_name
                 .as_deref()
-                .map(|name| destination.join(name).to_string_lossy().into_owned());
+                .map(|name| display_path(&destination.join(name)));
             Ok(DeemixAlbumDownloadSummary {
                 request_id: input.request_id.clone(),
                 album_id: album.id.clone(),
@@ -443,7 +442,7 @@ pub fn download_album_for_app(
                 album: album.title.clone(),
                 year: album.year,
                 quality: quality.setting_value().to_string(),
-                destination_path: destination.to_string_lossy().into_owned(),
+                destination_path: display_path(&destination),
                 cover_path,
                 warning,
                 track_count: album.tracks.len(),
@@ -466,7 +465,7 @@ pub fn download_album_for_app(
                 &conn,
                 &receipt_input,
                 &summary.quality,
-                Path::new(&summary.destination_path),
+                &destination,
                 summary.cover_path.as_deref().map(Path::new),
                 summary.track_count,
                 &summary.completed_at,
@@ -1246,6 +1245,30 @@ mod tests {
             })
             .expect("count detected receipt");
         assert_eq!(receipt_count, 1);
+
+        // Receipts store the canonical Windows path, but messages show the ordinary one.
+        #[cfg(windows)]
+        {
+            let canonical = expected.canonicalize().expect("canonical album folder");
+            assert!(canonical.to_string_lossy().starts_with(r"\\?\"));
+            conn.execute(
+                "UPDATE deemix_downloads SET destination_path = ?1",
+                [canonical.to_string_lossy()],
+            )
+            .expect("store canonical path");
+            let shown = preflight_for_connection(
+                &conn,
+                &root,
+                "flat_artist_album_year",
+                "mp3_320",
+                &input,
+                true,
+            )
+            .expect("run preflight again");
+            assert!(shown.already_downloaded);
+            assert!(!shown.message.contains(r"\\?\"), "{}", shown.message);
+            assert!(!shown.destination_path.unwrap().starts_with(r"\\?\"));
+        }
         fs::remove_dir_all(&root).expect("remove preflight root");
     }
 

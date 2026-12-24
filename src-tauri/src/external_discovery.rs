@@ -723,11 +723,8 @@ fn artist_credit_name(credits: &[ArtistCredit]) -> String {
 }
 
 fn year_from_date(value: Option<&str>) -> Option<i32> {
-    let value = value?.trim();
-    if value.len() < 4 {
-        return None;
-    }
-    value[..4].parse::<i32>().ok()
+    // `get`, not a slice: a slice panics when byte 4 falls inside a character.
+    value?.trim().get(..4)?.parse::<i32>().ok()
 }
 
 fn score_value(value: &Value) -> i32 {
@@ -967,6 +964,15 @@ mod tests {
             evidence: "Verified by MusicBrainz.".to_string(),
             url: format!("https://musicbrainz.org/{path}/{id}"),
         }
+    }
+
+    #[test]
+    fn malformed_dates_have_no_year() {
+        assert_eq!(year_from_date(Some(" 1987-05-01 ")), Some(1987));
+        for value in ["198\u{ff1f}-05", "19\u{e9}", "87", ""] {
+            assert_eq!(year_from_date(Some(value)), None, "{value}");
+        }
+        assert_eq!(year_from_date(None), None);
     }
 
     #[test]

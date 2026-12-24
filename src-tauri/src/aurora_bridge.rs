@@ -3325,6 +3325,24 @@ fn stage_and_publish(
     stage_and_publish_with_progress(plan, fail_after_publish, &mut progress)
 }
 
+/// Returns the preserved original to its visible place after a replacement failed, and adds
+/// anything that went wrong while doing so to `error`.
+fn put_back_original(error: anyhow::Error, recovery: &Path, destination: &Path) -> anyhow::Error {
+    if let Err(restore_error) = fs::rename(recovery, destination) {
+        return error.context(format!(
+            "The original release is still at {} and could not be put back: {restore_error}",
+            recovery.display()
+        ));
+    }
+    match set_hidden(destination, false) {
+        Ok(()) => error,
+        Err(hidden_error) => error.context(format!(
+            "The original release was put back at {}, but it is still hidden: {hidden_error:#}",
+            destination.display()
+        )),
+    }
+}
+
 fn stage_and_publish_with_progress(
     plan: &StoredPlan,
     fail_after_publish: Option<usize>,
@@ -3421,19 +3439,22 @@ fn stage_and_publish_with_progress(
                         recovery.display()
                     )
                 })?;
-                set_hidden(&recovery, true)?;
+                if let Err(error) = set_hidden(&recovery, true) {
+                    return Err(put_back_original(error, &recovery, &destination));
+                }
                 Some(recovery)
             } else {
                 None
             };
             if let Err(error) = fs::rename(&staging, &destination) {
-                if let Some(recovery) = &recovery {
-                    let _ = fs::rename(recovery, &destination);
-                }
-                return Err(anyhow!(error).context(format!(
+                let error = anyhow!(error).context(format!(
                     "Could not publish copied album at {}",
                     destination.display()
-                )));
+                ));
+                return Err(match &recovery {
+                    Some(recovery) => put_back_original(error, recovery, &destination),
+                    None => error,
+                });
             }
             staging_paths.pop();
             published.push(PublishedAlbum {
@@ -5825,6 +5846,29 @@ mod tests {
         assert!(cleanup_published(&published).is_empty());
         assert!(!root.join("Final").exists());
         assert!(Path::new(&plan.albums[0].source_path).is_dir());
+    }
+
+    #[test]
+    fn a_failed_replacement_puts_the_original_back_visible() {
+        let temp = tempdir().expect("tempdir");
+        let recovery = temp.path().join(".aurora-replaced");
+        let destination = temp.path().join("Album");
+        fs::create_dir(&recovery).expect("recovery");
+        fs::write(recovery.join("01.mp3"), b"original").expect("track");
+        set_hidden(&recovery, true).expect("hide");
+
+        let error = put_back_original(anyhow!("publish failed"), &recovery, &destination);
+        assert_eq!(format!("{error:#}"), "publish failed");
+        assert_eq!(fs::read(destination.join("01.mp3")).unwrap(), b"original");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            assert_eq!(fs::metadata(&destination).unwrap().file_attributes() & 0x2, 0);
+        }
+
+        // Nothing left to put back: the message says where the original should be.
+        let error = put_back_original(anyhow!("publish failed"), &recovery, &destination);
+        assert!(format!("{error:#}").contains(".aurora-replaced"));
     }
 
     #[test]
