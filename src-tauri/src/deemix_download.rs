@@ -22,6 +22,8 @@ use url::Url;
 const DEEMIX_USER_AGENT: &str = crate::http::BROWSER_USER_AGENT;
 const MAX_ARTWORK_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_PATH_SEGMENT_CHARS: usize = 96;
+const STAGE_PREFIX: &str = ".music-library-download-";
+const STAGE_ABANDONED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 static DOWNLOAD_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -405,7 +407,8 @@ pub fn download_album_for_app(
         );
     }
 
-    let stage_name = format!(".music-library-download-{}-{}", album.id, input.request_id);
+    remove_abandoned_stages(&root, STAGE_ABANDONED_AFTER);
+    let stage_name = format!("{STAGE_PREFIX}{}-{}", album.id, input.request_id);
     let stage_path = root.join(stage_name);
     if stage_path.exists() {
         bail!("A staging folder for this download already exists. Try the download again.");
@@ -785,6 +788,41 @@ fn quality_breakdown(album: &AlbumMetadata) -> String {
     .join(", ")
 }
 
+/// Removes staging folders left by a crash or a forced exit. Another computer or app may be
+/// downloading to the same folder, so only stages nothing has touched for `age` are removed.
+/// Best effort: a folder that can't be read or removed never stops a download.
+fn remove_abandoned_stages(root: &Path, age: Duration) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        // file_type doesn't follow links, so a linked folder is never a stage.
+        let is_stage = entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && entry.file_name().to_str().is_some_and(|name| {
+                name.strip_prefix(STAGE_PREFIX)
+                    .and_then(|rest| rest.strip_prefix("t-"))
+                    .and_then(|rest| rest.split_once('-'))
+                    .is_some_and(|(id, request)| {
+                        !id.is_empty()
+                            && id.chars().all(|character| character.is_ascii_digit())
+                            && !request.is_empty()
+                    })
+            });
+        if is_stage && untouched_for(&entry.path(), age).unwrap_or(false) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn untouched_for(folder: &Path, age: Duration) -> std::io::Result<bool> {
+    let mut newest = fs::metadata(folder)?.modified()?;
+    for entry in fs::read_dir(folder)? {
+        newest = newest.max(entry?.metadata()?.modified()?);
+    }
+    // A time in the future gives an error here and counts as recent.
+    Ok(newest.elapsed().is_ok_and(|elapsed| elapsed >= age))
+}
+
 #[cfg(not(test))]
 fn validate_download_root(value: &str) -> Result<PathBuf> {
     let trimmed = value.trim();
@@ -1141,6 +1179,28 @@ fn network_error(error: ureq::Error, operation: &str) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn removes_only_abandoned_staging_folders() {
+        let root = tempfile::tempdir().expect("root");
+        let stage = root.path().join(".music-library-download-t-123-request");
+        let others = ["Artist - Album", ".music-library-download-notes"];
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("01 Song.mp3.part"), b"partial").unwrap();
+        for name in others {
+            fs::create_dir(root.path().join(name)).unwrap();
+        }
+
+        remove_abandoned_stages(root.path(), STAGE_ABANDONED_AFTER);
+        assert!(stage.is_dir(), "a recent stage may belong to a running download");
+
+        std::thread::sleep(Duration::from_millis(50));
+        remove_abandoned_stages(root.path(), Duration::from_millis(1));
+        assert!(!stage.exists());
+        for name in others {
+            assert!(root.path().join(name).is_dir());
+        }
+    }
+
     #[test]
     fn validates_ids_and_rejects_staging_path_characters() {
         let mut valid = DeemixAlbumDownloadRequest {

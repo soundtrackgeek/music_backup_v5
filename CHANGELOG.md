@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.237.6] - 2026-12-24
+
+### Added
+
+- `npm run check` now runs the Tidal helper's tests (`npm run test:tidal`). They skip where `tidalapi` isn't installed; the CI workflow installs it.
+
+### Fixed
+
+- A stalled Tidal request can no longer block every later download until the app is restarted. Requests to Tidal now time out, and the app stops a helper that goes silent. Long downloads on a slow connection are not cut off, because only silence counts.
+- One interrupted track no longer discards the whole album straight away. After a network error, a busy or failing Tidal server, or damaged audio, the track is tried up to three times with a new stream address. Failures that can't change, such as an encrypted or unavailable track, still stop the album at once.
+- Staging folders left in the download folder by a crash are removed at the next Tidal download, once nothing has touched them for 24 hours.
+- The Wish List's artist search stops asking Tidal after two timeouts in a row and still lists the remaining albums.
+
 ## [0.237.5] - 2026-12-24
 
 ### Changed

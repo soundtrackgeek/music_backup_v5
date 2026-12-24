@@ -1181,6 +1181,7 @@ pub fn discover_artist_albums_for_app(
         .collect::<Vec<_>>();
     let searched_album_count = selected_albums.len();
     let mut rows = Vec::with_capacity(searched_album_count);
+    let mut timeouts_in_a_row = 0;
 
     for album in selected_albums {
         let in_library = album_is_in_library(&owned, &item.title, &album);
@@ -1196,8 +1197,20 @@ pub fn discover_artist_albums_for_app(
                     limit: Some(4),
                 },
             );
+            let timed_out = search
+                .as_ref()
+                .is_err_and(|error| error.is::<crate::deemix::TidalTimeout>());
+            timeouts_in_a_row = if timed_out { timeouts_in_a_row + 1 } else { 0 };
             match search {
                 Ok(response) => (response.matches, None),
+                // Waiting out the limit for every remaining album could take hours.
+                Err(error) if timeouts_in_a_row == 2 => {
+                    deemix_unavailable = Some(
+                        "Tidal stopped responding, so the remaining albums were not searched there. Try again later."
+                            .to_string(),
+                    );
+                    (Vec::new(), Some(error.to_string()))
+                }
                 // Closed mid-run: the remaining albums skip Tidal instead of each failing.
                 Err(_) if crate::deemix::public_api_closed() => {
                     deemix_unavailable = Some(crate::deemix::PUBLIC_API_UNAVAILABLE.to_string());

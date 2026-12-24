@@ -277,14 +277,56 @@ pub fn credential_status() -> Result<DeemixCredentialStatus> {
 }
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::Mutex;
+use std::time::Duration;
 
 static SESSION_LOCK: Mutex<()> = Mutex::new(());
 
+/// Tidal, or the helper, went quiet for longer than an operation may take.
+#[derive(Debug)]
+pub(crate) struct TidalTimeout;
+
+impl std::fmt::Display for TidalTimeout {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Tidal did not respond in time. Try again later.")
+    }
+}
+
+impl std::error::Error for TidalTimeout {}
+
+/// How long the helper may stay silent. Its own network timeouts are shorter, so this only
+/// stops a helper that is stuck. Tracks report progress; their longest silence is the FFmpeg
+/// conversion, which the helper limits to 10 minutes. Sign-in waits up to 10 for the browser.
+fn silence_limit(operation: &str) -> Duration {
+    Duration::from_secs(match operation {
+        "track" | "login" => 12 * 60,
+        "album" => 5 * 60,
+        _ => 2 * 60,
+    })
+}
+
+fn next_reply(lines: &Receiver<Zeroizing<String>>, silence: Duration) -> Result<Value> {
+    loop {
+        let line = match lines.recv_timeout(silence) {
+            Ok(line) => line,
+            Err(RecvTimeoutError::Timeout) => bail!(TidalTimeout),
+            Err(RecvTimeoutError::Disconnected) => {
+                bail!("Tidal helper failed. Run tools/setup-tidal.ps1.")
+            }
+        };
+        let reply: Value = serde_json::from_str(&line)
+            .context("Tidal helper failed. Run tools/setup-tidal.ps1.")?;
+        if reply["working"] != true {
+            return Ok(reply);
+        }
+    }
+}
+
 pub(crate) struct Worker {
     child: Child,
-    output: BufReader<ChildStdout>,
+    lines: Receiver<Zeroizing<String>>,
     session: Option<Zeroizing<String>>,
 }
 
@@ -313,17 +355,34 @@ impl Worker {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
+        cmd.args(["-I", "-c", include_str!("tidal.py")]);
+        Self::spawn(cmd, session)
+    }
+
+    fn spawn(mut cmd: Command, session: Option<Zeroizing<String>>) -> Result<Self> {
         let mut child = cmd
-            .args(["-I", "-c", include_str!("tidal.py")])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .context("Could not launch the Tidal helper")?;
-        let output = BufReader::new(child.stdout.take().context("Missing Tidal output")?);
+        let mut output = BufReader::new(child.stdout.take().context("Missing Tidal output")?);
+        // A pipe read can't time out, so a thread does the reading. It ends with the helper.
+        let (sender, lines) = channel();
+        std::thread::spawn(move || loop {
+            let mut line = Zeroizing::new(String::new());
+            match output.read_line(&mut line) {
+                Ok(read) if read > 0 => {
+                    if sender.send(line).is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        });
         Ok(Self {
             child,
-            output,
+            lines,
             session,
         })
     }
@@ -337,12 +396,24 @@ impl Worker {
     }
 
     pub(crate) fn call(&mut self, request: Value) -> Result<Value> {
+        let silence = silence_limit(request["op"].as_str().unwrap_or_default());
+        self.call_within(request, silence)
+    }
+
+    fn call_within(&mut self, request: Value, silence: Duration) -> Result<Value> {
         let stdin = self.child.stdin.as_mut().context("Tidal helper stopped")?;
         writeln!(stdin, "{request}")?;
-        let mut line = Zeroizing::new(String::new());
-        self.output.read_line(&mut line)?;
-        let response: Value = serde_json::from_str(&line)
-            .context("Tidal helper failed. Run tools/setup-tidal.ps1.")?;
+        let response = match next_reply(&self.lines, silence) {
+            Ok(response) => response,
+            Err(error) => {
+                // A late reply must never be taken for the answer to another request.
+                let _ = self.child.kill();
+                return Err(error);
+            }
+        };
+        if response["timedOut"] == true {
+            bail!(TidalTimeout);
+        }
         if let Some(error) = response["error"].as_str() {
             bail!("{error}");
         }
@@ -425,6 +496,40 @@ pub fn search_albums(request: DeemixAlbumSearchRequest) -> Result<DeemixAlbumSea
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_lines_keep_a_long_operation_alive() {
+        let (sender, lines) = channel();
+        let helper = std::thread::spawn(move || {
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(100));
+                sender.send(Zeroizing::new(r#"{"working":true}"#.into())).unwrap();
+            }
+            sender.send(Zeroizing::new(r#"{"data":"flac"}"#.into())).unwrap();
+        });
+        // 800 ms in all, but never 600 ms of silence.
+        let reply = next_reply(&lines, Duration::from_millis(600)).expect("reply");
+        assert_eq!(reply["data"], "flac");
+        helper.join().unwrap();
+        let stopped = next_reply(&lines, Duration::from_secs(5)).unwrap_err();
+        assert!(!stopped.is::<TidalTimeout>());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_silent_helper_is_stopped() {
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoProfile", "-Command", "Start-Sleep 60"]);
+        let mut worker = Worker::spawn(command, None).expect("helper");
+        let started = std::time::Instant::now();
+        let error = worker
+            .call_within(json!({"op":"search"}), Duration::from_millis(200))
+            .unwrap_err();
+        assert!(error.is::<TidalTimeout>());
+        worker.child.wait().expect("stopped helper");
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
     #[test]
     fn ranks_exact_album_matches_first() {
         let request = DeemixAlbumSearchRequest {

@@ -49,5 +49,9 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
+      # Same versions as Tools/setup-tidal.ps1. Without them the Tidal helper tests skip.
+      - name: Install Tidal helper packages
+        run: python -m pip install "tidalapi==0.8.10" "mutagen==1.48.1"
+
       - name: Run verification gate
         run: npm run check
