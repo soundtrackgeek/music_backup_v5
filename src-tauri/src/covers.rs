@@ -954,14 +954,27 @@ fn extract_embedded_cover(
         Err(_) => return Ok(None),
     };
 
-    // Front covers first, then any other picture, until one is usable.
+    // Front covers first, then any other picture. The first intact one wins; a
+    // cut-off JPEG is only used when the file has nothing better.
     let is_front = |picture: &&id3::frame::Picture| picture.picture_type == PictureType::CoverFront;
-    let Some((extension, mime_type, bytes)) = tag
+    let mut cut_off = None;
+    let mut intact = None;
+    for picture in tag
         .pictures()
         .filter(is_front)
         .chain(tag.pictures().filter(|picture| !is_front(picture)))
-        .find_map(|picture| archivable_picture(&picture.mime_type, &picture.data))
-    else {
+    {
+        let Some(cover) = archivable_picture(&picture.data) else {
+            continue;
+        };
+        if is_cut_off_jpeg(&picture.data) {
+            cut_off.get_or_insert(cover);
+        } else {
+            intact = Some(cover);
+            break;
+        }
+    }
+    let Some((extension, mime_type, bytes)) = intact.or(cut_off) else {
         return Ok(None);
     };
 
@@ -974,16 +987,51 @@ fn extract_embedded_cover(
     }))
 }
 
-/// The extension, MIME type and bytes to archive for an embedded picture. WebP
-/// becomes JPEG, because not every app that reads the archive can open WebP.
-fn archivable_picture(mime_type: &str, data: &[u8]) -> Option<(String, String, Vec<u8>)> {
-    // Checked by content first: tags sometimes give WebP data another type.
-    if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
-        let jpeg = webp_to_jpeg(data).ok()?;
-        return Some(("jpg".to_string(), "image/jpeg".to_string(), jpeg));
+/// The extension, MIME type and bytes to archive for an embedded picture, or
+/// `None` when it cannot be decoded. The format comes from the content, because
+/// tags sometimes give the wrong type. WebP becomes JPEG, because not every app
+/// that reads the archive can open WebP.
+fn archivable_picture(data: &[u8]) -> Option<(String, String, Vec<u8>)> {
+    use image::ImageFormat;
+    let format = image::guess_format(data).ok()?;
+    let (extension, mime_type) = match format {
+        ImageFormat::Jpeg | ImageFormat::WebP => ("jpg", "image/jpeg"),
+        ImageFormat::Png => ("png", "image/png"),
+        ImageFormat::Gif => ("gif", "image/gif"),
+        ImageFormat::Bmp => ("bmp", "image/bmp"),
+        _ => return None,
+    };
+    let bytes = if format == ImageFormat::WebP {
+        webp_to_jpeg(data).ok()?
+    } else {
+        image::load_from_memory_with_format(data, format).ok()?;
+        data.to_vec()
+    };
+    Some((extension.to_string(), mime_type.to_string(), bytes))
+}
+
+/// Whether this is a JPEG without an end marker after its image data. The
+/// decoder accepts those and leaves the missing part blank.
+fn is_cut_off_jpeg(data: &[u8]) -> bool {
+    if !data.starts_with(&[0xff, 0xd8]) {
+        return false;
     }
-    let (extension, mime_type) = image_type_for_embedded_picture(mime_type, data)?;
-    Some((extension, mime_type, data.to_vec()))
+    // Step over the header segments, since an EXIF thumbnail in one of them
+    // has an end marker of its own.
+    let mut at = 2;
+    while let Some(&[0xff, marker, high, low]) = data.get(at..at + 4) {
+        if marker == 0xff {
+            at += 1; // Padding before a marker.
+            continue;
+        }
+        at += 2 + usize::from(u16::from_be_bytes([high, low]));
+        if marker == 0xda {
+            return !data
+                .get(at..)
+                .is_some_and(|scan| scan.windows(2).any(|pair| pair == [0xff, 0xd9]));
+        }
+    }
+    true
 }
 
 fn webp_to_jpeg(data: &[u8]) -> image::ImageResult<Vec<u8>> {
@@ -1148,27 +1196,6 @@ fn mime_type_for_extension(extension: &str) -> Option<&'static str> {
     }
 }
 
-fn image_type_for_embedded_picture(mime_type: &str, bytes: &[u8]) -> Option<(String, String)> {
-    let normalized_mime = mime_type.trim().to_ascii_lowercase();
-    match normalized_mime.as_str() {
-        "image/jpeg" | "image/jpg" => Some(("jpg".to_string(), "image/jpeg".to_string())),
-        "image/png" => Some(("png".to_string(), "image/png".to_string())),
-        "image/gif" => Some(("gif".to_string(), "image/gif".to_string())),
-        "image/bmp" => Some(("bmp".to_string(), "image/bmp".to_string())),
-        _ if bytes.starts_with(&[0xff, 0xd8, 0xff]) => {
-            Some(("jpg".to_string(), "image/jpeg".to_string()))
-        }
-        _ if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => {
-            Some(("png".to_string(), "image/png".to_string()))
-        }
-        _ if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => {
-            Some(("gif".to_string(), "image/gif".to_string()))
-        }
-        _ if bytes.starts_with(b"BM") => Some(("bmp".to_string(), "image/bmp".to_string())),
-        _ => None,
-    }
-}
-
 fn maybe_emit_running_progress(app: &AppHandle, counters: &CoverCounters) {
     if counters.scanned_albums % 250 == 0 || counters.scanned_albums == counters.total_albums {
         emit_progress(
@@ -1240,6 +1267,16 @@ mod tests {
         ));
     }
 
+    fn encoded(size: u32, format: image::ImageFormat) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(size, size, |x, y| {
+            image::Rgb([(x * 7) as u8, (y * 3) as u8, (x * y) as u8])
+        })
+        .write_to(&mut bytes, format)
+        .unwrap();
+        bytes.into_inner()
+    }
+
     fn webp(pixel: [u8; 4]) -> Vec<u8> {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(8, 8, image::Rgba(pixel))
@@ -1284,7 +1321,7 @@ mod tests {
 
     #[test]
     fn embedded_webp_front_cover_is_archived_as_jpeg() {
-        let small_jpeg = vec![0xff, 0xd8, 0xff, 0xd9];
+        let small_jpeg = encoded(8, image::ImageFormat::Jpeg);
         // The WebP front cover wins over another JPEG, also when mislabelled.
         for mime_type in ["image/webp", "image/jpeg"] {
             let (path, bytes) = embedded_cover(&[
@@ -1305,12 +1342,55 @@ mod tests {
 
     #[test]
     fn unusable_front_cover_falls_back_to_another_picture() {
-        let small_jpeg = vec![0xff, 0xd8, 0xff, 0xd9];
+        let small_jpeg = encoded(8, image::ImageFormat::Jpeg);
         let broken = b"RIFF\x04\0\0\0WEBPnope".to_vec();
         let front = ("image/webp", PictureType::CoverFront, broken);
         assert!(embedded_cover(&[front.clone()]).is_none());
         let other = ("image/jpeg", PictureType::Other, small_jpeg.clone());
         assert_eq!(embedded_cover(&[front, other]).unwrap().1, small_jpeg);
+    }
+
+    #[test]
+    fn intact_picture_wins_over_a_broken_jpeg_or_png_front_cover() {
+        let other_jpeg = encoded(8, image::ImageFormat::Jpeg);
+        let other = ("image/jpeg", PictureType::Other, other_jpeg.clone());
+        let jpeg = encoded(64, image::ImageFormat::Jpeg);
+        let png = encoded(64, image::ImageFormat::Png);
+        let cut_jpeg = jpeg[..jpeg.len() / 2].to_vec();
+        // The decoder accepts this one, so decoding alone would not catch it.
+        assert!(image::load_from_memory(&cut_jpeg).is_ok());
+
+        for broken in [
+            cut_jpeg.clone(),
+            jpeg[..40].to_vec(),
+            png[..png.len() / 2].to_vec(),
+        ] {
+            let front = ("image/jpeg", PictureType::CoverFront, broken);
+            let cover = embedded_cover(&[front, other.clone()]).unwrap();
+            assert_eq!(cover.1, other_jpeg);
+        }
+
+        // An intact front cover still wins.
+        let front = ("image/jpeg", PictureType::CoverFront, jpeg.clone());
+        assert_eq!(embedded_cover(&[other, front]).unwrap().1, jpeg);
+
+        // Alone, a partly readable cover is better than none; an unreadable one is not.
+        let front = ("image/jpeg", PictureType::CoverFront, cut_jpeg.clone());
+        assert_eq!(embedded_cover(&[front]).unwrap().1, cut_jpeg);
+        let front = ("image/png", PictureType::CoverFront, png[..40].to_vec());
+        assert!(embedded_cover(&[front]).is_none());
+    }
+
+    #[test]
+    fn exif_thumbnail_end_marker_does_not_hide_a_cut_off_jpeg() {
+        let jpeg = encoded(64, image::ImageFormat::Jpeg);
+        let mut with_thumbnail = vec![0xff, 0xd8, 0xff, 0xe1, 0, 6, 0xff, 0xd8, 0xff, 0xd9];
+        with_thumbnail.extend(&jpeg[2..]);
+        assert!(!is_cut_off_jpeg(&with_thumbnail));
+        assert!(is_cut_off_jpeg(&with_thumbnail[..with_thumbnail.len() / 2]));
+        // Extra bytes after the image are harmless.
+        with_thumbnail.extend([0; 16]);
+        assert!(!is_cut_off_jpeg(&with_thumbnail));
     }
 
     #[test]
@@ -1332,7 +1412,7 @@ mod tests {
             mime_type: "image/jpeg".to_string(),
             picture_type: PictureType::CoverFront,
             description: String::new(),
-            data: vec![0xff, 0xd8, 0xff, 0xd9],
+            data: encoded(8, image::ImageFormat::Jpeg),
         });
         tag.write_to_path(&track_path, Version::Id3v24)
             .expect("write embedded cover");
@@ -1422,7 +1502,10 @@ mod tests {
             .unwrap(),
             (1, 0)
         );
-        assert_eq!(fs::read(archived).unwrap(), vec![0xff, 0xd8, 0xff, 0xd9]);
+        assert_eq!(
+            fs::read(archived).unwrap(),
+            encoded(8, image::ImageFormat::Jpeg)
+        );
         assert_eq!(fs::read(&track_path).unwrap(), original_mp3);
         assert_eq!(
             conn.query_row("SELECT COUNT(*) FROM album_covers", [], |row| row

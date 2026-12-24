@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.237.3] - 2026-12-24
+
+### Fixed
+
+- A damaged JPEG, PNG, GIF or BMP front cover embedded in an MP3 no longer wins over a readable picture in the same file. Cover import and Aurora intake now decode embedded pictures before using them, and also notice JPEGs that are cut off partway, which the decoder accepts. A cut-off JPEG is used only when the file has no intact picture. The image type now comes from the picture itself instead of the tag.
+
 ## [0.237.2] - 2026-12-24
 
 ### Changed

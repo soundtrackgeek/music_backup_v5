@@ -4572,6 +4572,11 @@ mod tests {
             [archive.to_str().unwrap()],
         )
         .unwrap();
+        let mut cover = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(8, 8)
+            .write_to(&mut cover, image::ImageFormat::Jpeg)
+            .unwrap();
+        let cover = cover.into_inner();
         let mut originals = Vec::new();
         for target in &fixture.targets {
             let path = Path::new(&target.source_path).join("01.mp3");
@@ -4580,7 +4585,7 @@ mod tests {
                 mime_type: "image/jpeg".into(),
                 picture_type: id3::frame::PictureType::CoverFront,
                 description: String::new(),
-                data: vec![0xff, 0xd8, 0xff, 0xd9],
+                data: cover.clone(),
             });
             tag.write_to_path(&path, id3::Version::Id3v24).unwrap();
             originals.push(fs::read(path).unwrap());
