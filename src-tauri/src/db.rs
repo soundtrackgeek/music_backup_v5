@@ -76,6 +76,7 @@ mod artist_chart_export;
 mod artist_chart_published;
 mod artists_genres;
 mod backups;
+pub(crate) mod catalog_copy;
 mod chart_imports;
 mod chart_reconcile;
 mod diagnostics;

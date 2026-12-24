@@ -2529,6 +2529,7 @@ fn apply_bridge_import_preview_with_published_source(
         Path::new(&reported_source_path),
         fingerprint.size_bytes,
         settings.backup_retention as usize,
+        &mut |stage, message| progress(stage, message),
     )?;
     let backup_path_text = backup_path.as_ref().map(|path| path.display().to_string());
 
@@ -2686,6 +2687,7 @@ pub fn apply_import_preview(app: AppHandle, session_id: i64) -> Result<ImportSum
         Path::new(&reported_source_path),
         fingerprint.size_bytes,
         settings.backup_retention as usize,
+        &mut |_, _| {},
     )?;
     let backup_path_text = backup_path.as_ref().map(|path| path.display().to_string());
 
@@ -4337,6 +4339,7 @@ pub fn import_musicbee_tsv(app: AppHandle, source_path: String) -> Result<Import
         &source_path,
         source_size_bytes,
         settings.backup_retention as usize,
+        &mut |_, _| {},
     )?;
     let backup_path_text = backup_path.as_ref().map(|path| path.display().to_string());
 
@@ -5642,10 +5645,8 @@ fn create_backup(
     source_path: &Path,
     source_size_bytes: i64,
     backup_retention: usize,
+    progress: &mut impl FnMut(&str, &str),
 ) -> Result<Option<PathBuf>> {
-    conn.execute_batch("PRAGMA wal_checkpoint(FULL);")
-        .context("Could not checkpoint SQLite WAL before backup")?;
-
     if !db_path.exists() {
         return Ok(None);
     }
@@ -5653,7 +5654,7 @@ fn create_backup(
     let backup_dir = crate::db::backup_directory_for_db_path(db_path)?;
     fs::create_dir_all(&backup_dir).context("Could not create backup directory")?;
 
-    let backup_path = copy_database_to_unique_backup(db_path, &backup_dir)?;
+    let backup_path = copy_database_to_unique_backup(db_path, &backup_dir, progress)?;
 
     conn.execute(
         "
@@ -5674,61 +5675,19 @@ fn create_backup(
     Ok(Some(backup_path))
 }
 
-fn copy_database_to_unique_backup(db_path: &Path, backup_dir: &Path) -> Result<PathBuf> {
-    for _ in 0..100 {
-        let now = Utc::now();
-        let sequence = BACKUP_FILENAME_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let backup_path = backup_dir.join(format!(
-            "music-library-{}-{:08x}-{sequence:016x}-before-import.sqlite3",
-            now.format("%Y%m%d-%H%M%S-%9f"),
-            std::process::id(),
-        ));
-        let mut backup = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&backup_path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!(
-                        "Could not create database backup file {}",
-                        backup_path.display()
-                    )
-                });
-            }
-        };
-        let copy_result = (|| -> Result<()> {
-            let mut source = fs::File::open(db_path).with_context(|| {
-                format!(
-                    "Could not open database backup source {}",
-                    db_path.display()
-                )
-            })?;
-            std::io::copy(&mut source, &mut backup).with_context(|| {
-                format!(
-                    "Could not copy database backup from {} to {}",
-                    db_path.display(),
-                    backup_path.display()
-                )
-            })?;
-            backup.sync_all().with_context(|| {
-                format!(
-                    "Could not synchronize database backup {}",
-                    backup_path.display()
-                )
-            })?;
-            Ok(())
-        })();
-        if let Err(error) = copy_result {
-            drop(backup);
-            let _ = fs::remove_file(&backup_path);
-            return Err(error);
-        }
-        return Ok(backup_path);
-    }
-    bail!("Could not reserve a unique database backup filename after 100 attempts")
+fn copy_database_to_unique_backup(
+    db_path: &Path,
+    backup_dir: &Path,
+    progress: &mut impl FnMut(&str, &str),
+) -> Result<PathBuf> {
+    let sequence = BACKUP_FILENAME_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let backup_path = backup_dir.join(format!(
+        "music-library-{}-{:08x}-{sequence:016x}-before-import.sqlite3",
+        Utc::now().format("%Y%m%d-%H%M%S-%9f"),
+        std::process::id(),
+    ));
+    db::catalog_copy::backup_catalog(db_path, &backup_path, progress)?;
+    Ok(backup_path)
 }
 
 fn enforce_backup_retention(backup_dir: &Path, backup_retention: usize) -> Result<()> {
@@ -8051,14 +8010,19 @@ mod tests {
         let database = temp.path().join("music-library.sqlite3");
         let backups = temp.path().join("backups");
         fs::create_dir(&backups).expect("backup directory");
-        fs::write(&database, b"database bytes").expect("database fixture");
+        Connection::open(&database)
+            .and_then(|conn| conn.execute_batch("CREATE TABLE fixture(value)"))
+            .expect("database fixture");
+        let bytes = fs::read(&database).expect("database bytes");
 
-        let first = copy_database_to_unique_backup(&database, &backups).expect("first backup");
-        let second = copy_database_to_unique_backup(&database, &backups).expect("second backup");
+        let first = copy_database_to_unique_backup(&database, &backups, &mut |_, _| {})
+            .expect("first backup");
+        let second = copy_database_to_unique_backup(&database, &backups, &mut |_, _| {})
+            .expect("second backup");
 
         assert_ne!(first, second);
-        assert_eq!(fs::read(first).expect("first bytes"), b"database bytes");
-        assert_eq!(fs::read(second).expect("second bytes"), b"database bytes");
+        assert_eq!(fs::read(first).expect("first bytes"), bytes);
+        assert_eq!(fs::read(second).expect("second bytes"), bytes);
     }
 
     #[test]

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.237.4] - 2026-12-24
+
+### Fixed
+
+- Catalog backups made before imports, Aurora intake, restores, Music Tools fixes and undo, and artist splits could miss the newest changes, without any warning, when another app such as Aurora was reading the catalog. SQLite reports an unfinished checkpoint in its result, which these paths ignored before copying only the main database file. They now use the same method as **Remove Album** (0.233.2–0.233.4): retry the checkpoint for up to 30 seconds, then copy through SQLite, which includes every committed change. The catalog is locked against writes while it is copied, and a backup gets its final name only once it is complete.
+- Restoring a backup no longer writes over the live catalog in place, where a crash or full disk partway through could leave it damaged. The backup is copied beside the catalog first and then swapped in. If another app is using the catalog, the restore stops with a message to close Aurora and changes nothing. A restore now needs free space for one more catalog on that drive while it runs.
+
 ## [0.237.3] - 2026-12-24
 
 ### Fixed

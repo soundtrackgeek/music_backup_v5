@@ -290,6 +290,9 @@ when OneDrive is present, so OneDrive keeps them off this computer (falling back
 `%APPDATA%\com.local.musiclibrary\backups` only if no OneDrive folder exists).
 Backup retention and restore listing apply only to `music-library-*.sqlite3` backup files
 and clean up their `-wal`/`-shm` sidecars without touching other databases in that folder.
+Every backup includes all committed changes, even while Aurora is reading the catalog.
+A restore copies the backup beside the catalog and then swaps it in, so close Aurora first
+and keep enough free space on that drive for one more catalog.
 
 Music Library also provides **Tools → Audio analysis → Backup and cross-PC reuse**.
 Backups default to **OneDrive\_musicbackup\\sonic-analysis**. Save a checksummed

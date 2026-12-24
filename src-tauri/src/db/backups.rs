@@ -102,15 +102,7 @@ fn restore_database_backup_exclusive(
             })?;
         }
 
-        remove_sqlite_sidecars(db_path)?;
-        fs::copy(&source_path, db_path).with_context(|| {
-            format!(
-                "Could not restore backup {} to {}",
-                source_path.display(),
-                db_path.display()
-            )
-        })?;
-        remove_sqlite_sidecars(db_path)?;
+        replace_catalog(&source_path, db_path)?;
 
         pre_restore_backup_path
     };
@@ -155,6 +147,46 @@ fn restore_database_backup_exclusive(
         album_count,
         schema_version,
     })
+}
+
+/// Swaps `source` in as the live catalog. The new file is copied in full beside the catalog
+/// first, so a crash, a full disk or a lock leaves the current catalog as it was.
+fn replace_catalog(source: &Path, db_path: &Path) -> Result<()> {
+    let mut staging = db_path.as_os_str().to_os_string();
+    staging.push(".restoring");
+    let staging = PathBuf::from(staging);
+    let result = (|| -> Result<()> {
+        let copied = fs::copy(source, &staging).with_context(|| {
+            format!("Could not copy backup {} for the restore", source.display())
+        })?;
+        let expected = fs::metadata(source)?.len();
+        if copied != expected {
+            bail!("The backup copy is incomplete ({copied} of {expected} bytes)");
+        }
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&staging)?
+            .sync_all()?;
+        if db_path.exists() {
+            // Empties the WAL before its file is removed, and fails while another app reads it.
+            super::checkpoint_truncate_path(db_path).context(
+                "Another app is using the catalog. Close Aurora and try the restore again",
+            )?;
+        }
+        remove_sqlite_sidecars(db_path)
+            .context("Another app has the catalog open. Close Aurora and try the restore again")?;
+        fs::rename(&staging, db_path).with_context(|| {
+            format!(
+                "Could not restore backup {} to {}. The current catalog was not changed",
+                source.display(),
+                db_path.display()
+            )
+        })
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&staging);
+    }
+    result
 }
 
 /// Folder created inside the user's OneDrive so new backups are synced off this machine.
@@ -406,27 +438,15 @@ pub(super) fn create_database_file_backup(
         return Ok(None);
     }
 
-    let conn = Connection::open(db_path)
-        .with_context(|| format!("Could not open active database {}", db_path.display()))?;
-    conn.execute_batch("PRAGMA wal_checkpoint(FULL);")
-        .context("Could not checkpoint SQLite WAL before database backup")?;
-    drop(conn);
-
     let backup_dir = backup_directory_for_db_path(db_path)?;
     fs::create_dir_all(&backup_dir)
         .with_context(|| format!("Could not create backup directory {}", backup_dir.display()))?;
     let backup_path = backup_dir.join(format!(
         "music-library-{}-before-{operation}.sqlite3",
-        Utc::now().format("%Y%m%d-%H%M%S")
+        Utc::now().format("%Y%m%d-%H%M%S-%9f")
     ));
 
-    fs::copy(db_path, &backup_path).with_context(|| {
-        format!(
-            "Could not create database backup from {} to {}",
-            db_path.display(),
-            backup_path.display()
-        )
-    })?;
+    super::catalog_copy::backup_catalog(db_path, &backup_path, &mut |_, _| {})?;
 
     Ok(Some(backup_path))
 }
@@ -569,6 +589,50 @@ mod tests {
 
         drop(restored_conn);
         fs::remove_dir_all(temp_dir).expect("remove temp dir");
+    }
+
+    #[test]
+    fn restore_blocked_by_another_reader_keeps_the_catalog_and_a_complete_backup() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let db_path = temp.path().join("music-library.sqlite3");
+        let conn = seeded_file_database(&db_path, "active", "Active Album");
+        conn.execute_batch("PRAGMA journal_mode=WAL;").expect("WAL");
+        let backup_dir = backup_directory_for_db_path(&db_path).expect("backup directory");
+        fs::create_dir_all(&backup_dir).expect("create backup directory");
+        let backup_path = backup_dir.join("music-library-test-before-import.sqlite3");
+        drop(seeded_file_database(&backup_path, "restored", "Restored Album"));
+
+        // Another app reads an older snapshot while a newer commit sits in the WAL.
+        let reader = Connection::open(&db_path).expect("reader");
+        reader
+            .execute_batch("BEGIN; SELECT * FROM albums;")
+            .expect("pin snapshot");
+        conn.execute("UPDATE albums SET album='Newest Album'", [])
+            .expect("commit to the WAL");
+        drop(conn);
+
+        let album = |path: &Path| -> String {
+            Connection::open(path)
+                .and_then(|conn| conn.query_row("SELECT album FROM albums", [], |row| row.get(0)))
+                .expect("read album")
+        };
+        let error = restore_database_backup(&db_path, &backup_path.display().to_string())
+            .expect_err("the catalog is in use");
+        assert!(format!("{error:#}").contains("Close Aurora"), "{error:#}");
+        assert_eq!(album(&db_path), "Newest Album");
+        assert!(!temp.path().join("music-library.sqlite3.restoring").exists());
+        let saved = fs::read_dir(&backup_dir)
+            .expect("backups")
+            .map(|entry| entry.expect("entry").path())
+            .find(|path| path.to_string_lossy().ends_with("before-restore.sqlite3"))
+            .expect("pre-restore backup");
+        assert_eq!(album(&saved), "Newest Album");
+
+        reader.execute_batch("COMMIT").expect("release");
+        drop(reader);
+        restore_database_backup(&db_path, &backup_path.display().to_string())
+            .expect("restore once the catalog is free");
+        assert_eq!(album(&db_path), "Restored Album");
     }
 
     #[test]

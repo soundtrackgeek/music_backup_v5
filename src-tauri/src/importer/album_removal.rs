@@ -1,5 +1,6 @@
 //! Album-sized removal plans. Retained tracks never enter import staging.
 use super::*;
+use crate::db::catalog_copy::{checkpoint_for_backup, write_backup, BackupCopy, CheckpointRetry};
 use rusqlite::types::ValueRef;
 use serde::{Deserialize, Serialize};
 
@@ -189,127 +190,6 @@ pub(crate) fn validate_album_removal(
     Ok(())
 }
 
-/// How long the pre-backup checkpoint may wait for readers of older snapshots.
-#[derive(Clone, Copy, Debug)]
-struct CheckpointRetry {
-    /// SQLite busy wait for one FULL checkpoint attempt (it blocks new writers meanwhile).
-    attempt_wait: std::time::Duration,
-    /// Pause between attempts, with the writer lock released.
-    pause: std::time::Duration,
-    /// Total time to keep trying before copying the backup through SQLite instead.
-    budget: std::time::Duration,
-}
-
-impl CheckpointRetry {
-    const DEFAULT: Self = Self {
-        attempt_wait: std::time::Duration::from_secs(5),
-        pause: std::time::Duration::from_millis(500),
-        budget: std::time::Duration::from_secs(30),
-    };
-}
-
-/// How the recovery backup reads a consistent catalog image.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BackupCopy {
-    /// Every committed WAL frame is in the main file, so a fast platform file copy is complete.
-    FileCopy,
-    /// Another connection pinned an older snapshot, so the checkpoint could not finish. Copy
-    /// the latest committed state (main file plus WAL) through SQLite's online backup API.
-    SqliteSnapshot,
-}
-
-/// Moves every committed WAL frame into the main catalog file so the recovery backup can be a
-/// plain file copy, and returns the data version the backup will cover.
-///
-/// A FULL checkpoint cannot finish while another connection (typically Aurora reading the
-/// catalog) still holds a snapshot older than the latest commit. Retry in short attempts,
-/// releasing the writer lock between them. If the reader outlasts the budget, the backup is
-/// taken through SQLite instead, which old readers cannot block.
-fn checkpoint_for_backup(
-    conn: &Connection,
-    retry: CheckpointRetry,
-    progress: &mut impl FnMut(&str, &str),
-) -> Result<(i64, BackupCopy)> {
-    let original_wait: i64 = conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
-    conn.busy_timeout(retry.attempt_wait)?;
-    let started = Instant::now();
-    let result = (|| -> Result<(i64, BackupCopy)> {
-        for attempt in 1.. {
-            let version = scoped_sync_data_version(conn)?;
-            let (busy, frames, checkpointed): (i64, i64, i64) =
-                conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })?;
-            if busy == 0 && frames == checkpointed {
-                return Ok((version, BackupCopy::FileCopy));
-            }
-            if started.elapsed() + retry.pause >= retry.budget {
-                break;
-            }
-            progress(
-                "backingUp",
-                &format!(
-                    "Waiting for another app to finish reading the catalog before the recovery backup (attempt {}).",
-                    attempt + 1
-                ),
-            );
-            std::thread::sleep(retry.pause);
-        }
-        progress(
-            "backingUp",
-            "Another app is still reading the catalog; copying the recovery backup through SQLite instead.",
-        );
-        Ok((scoped_sync_data_version(conn)?, BackupCopy::SqliteSnapshot))
-    })();
-    conn.busy_timeout(std::time::Duration::from_millis(original_wait.max(0) as u64))?;
-    result
-}
-
-/// Copies the latest committed catalog, including WAL frames not yet checkpointed, through
-/// SQLite's online backup API. The caller holds the catalog's write lock, so the image cannot
-/// change while it is copied, and a reader pinned on an older snapshot does not block it.
-///
-/// SQLite writes the copy page by page, which is very slow inside a cloud-synced folder such
-/// as OneDrive (about 0.6 MB/s, hours for a large catalog). The copy is therefore built next
-/// to the catalog on local storage and then moved to `destination` with one platform file
-/// copy, the same fast path an ordinary backup uses.
-fn copy_catalog_through_sqlite(db_path: &Path, destination: &Path) -> Result<()> {
-    let directory = db_path
-        .parent()
-        .ok_or_else(|| anyhow!("The catalog path has no directory"))?;
-    let staging = directory.join(format!(
-        "removal-backup-staging-{:08x}-{:016x}.sqlite3",
-        std::process::id(),
-        BACKUP_FILENAME_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = (|| -> Result<()> {
-        snapshot_catalog(db_path, &staging)?;
-        fs::copy(&staging, destination)
-            .context("Could not copy the staged recovery backup to the backup folder")?;
-        Ok(())
-    })();
-    let _ = fs::remove_file(&staging);
-    result
-}
-
-fn snapshot_catalog(db_path: &Path, staging: &Path) -> Result<()> {
-    let source = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    source.busy_timeout(std::time::Duration::from_secs(15))?;
-    let mut target = Connection::open(staging)?;
-    target.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;")?;
-    {
-        let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
-        // One step copies every page inside a single read transaction.
-        match backup.step(-1)? {
-            rusqlite::backup::StepResult::Done => {}
-            other => bail!("SQLite could not finish the catalog backup ({other:?})"),
-        }
-    }
-    target.close().map_err(|(_, error)| error)?;
-    source.close().map_err(|(_, error)| error)?;
-    Ok(())
-}
-
 pub(crate) fn apply_album_removal(
     conn: &mut Connection,
     db_path: &Path,
@@ -474,29 +354,8 @@ fn create_removal_backup(
         Utc::now().format("%Y%m%d-%H%M%S-%9f"),
         std::process::id()
     ));
-    let temporary = path.with_extension("sqlite3.partial");
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
-    let result = (|| -> Result<()> {
-        match copy {
-            // Use the platform's file-copy implementation (CopyFileEx on Windows), rather
-            // than hundreds of thousands of small userspace reads and writes for large catalogs.
-            BackupCopy::FileCopy => {
-                fs::copy(db_path, &temporary)?;
-            }
-            BackupCopy::SqliteSnapshot => copy_catalog_through_sqlite(db_path, &temporary)?,
-        }
-        file.sync_all()?;
-        Ok(())
-    })();
-    drop(file);
-    if let Err(error) = result {
-        let _ = fs::remove_file(&temporary);
-        return Err(error.context("Could not preserve the album removal recovery backup"));
-    }
-    fs::rename(&temporary, &path).context("Could not publish the completed removal backup")?;
+    write_backup(db_path, &path, copy)
+        .context("Could not preserve the album removal recovery backup")?;
     conn.execute("INSERT INTO database_backups (created_at,operation,source_path,source_size_bytes,backup_path) VALUES (?1,'import',?2,?3,?4)",
         params![Utc::now().to_rfc3339(), source, size, path.to_string_lossy()])?;
     enforce_backup_retention(&directory, retention)?;
@@ -840,7 +699,7 @@ mod tests {
                 entry
                     .file_name()
                     .to_string_lossy()
-                    .starts_with("removal-backup-staging-")
+                    .starts_with("catalog-backup-staging-")
             })
             .count();
         assert_eq!(leftovers, 0);
