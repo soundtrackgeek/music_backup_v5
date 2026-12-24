@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.237.2] - 2026-12-24
+
+### Changed
+
+- Automated GitHub Releases now run only the Windows verify and build jobs and publish Windows-only release assets and `latest.json`; macOS release jobs are skipped.
+
 ## [0.237.1] - 2026-12-23
 
 ### Fixed
