@@ -150,12 +150,15 @@ fn restore_database_backup_exclusive(
 }
 
 /// Swaps `source` in as the live catalog. The new file is copied in full beside the catalog
-/// first, so a crash, a full disk or a lock leaves the current catalog as it was.
+/// first, so a crash, a full disk or a lock leaves the current catalog as it was. The copy must
+/// also pass SQLite's own check, because a damaged file can still have a readable header.
 fn replace_catalog(source: &Path, db_path: &Path) -> Result<()> {
     let mut staging = db_path.as_os_str().to_os_string();
     staging.push(".restoring");
     let staging = PathBuf::from(staging);
     let result = (|| -> Result<()> {
+        // A WAL left by an interrupted check must never be read as part of this copy.
+        remove_sqlite_sidecars(&staging)?;
         let copied = fs::copy(source, &staging).with_context(|| {
             format!("Could not copy backup {} for the restore", source.display())
         })?;
@@ -167,6 +170,13 @@ fn replace_catalog(source: &Path, db_path: &Path) -> Result<()> {
             .write(true)
             .open(&staging)?
             .sync_all()?;
+        verify_catalog_copy(&staging).with_context(|| {
+            format!(
+                "Backup {} is damaged or could not be checked. The current catalog was not changed",
+                source.display()
+            )
+        })?;
+        remove_sqlite_sidecars(&staging)?;
         if db_path.exists() {
             // Empties the WAL before its file is removed, and fails while another app reads it.
             super::checkpoint_truncate_path(db_path).context(
@@ -184,9 +194,22 @@ fn replace_catalog(source: &Path, db_path: &Path) -> Result<()> {
         })
     })();
     if result.is_err() {
+        let _ = remove_sqlite_sidecars(&staging);
         let _ = fs::remove_file(&staging);
     }
     result
+}
+
+/// Fails unless SQLite's `quick_check` finds the database at `path` intact.
+fn verify_catalog_copy(path: &Path) -> Result<()> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // Catalog indexes use `unicode_lower`, which SQLite needs to read the schema's expressions.
+    super::configure_reader(&conn)?;
+    let report: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    if report != "ok" {
+        bail!("SQLite quick_check reported: {report}");
+    }
+    Ok(())
 }
 
 /// Folder created inside the user's OneDrive so new backups are synced off this machine.
@@ -633,6 +656,69 @@ mod tests {
         restore_database_backup(&db_path, &backup_path.display().to_string())
             .expect("restore once the catalog is free");
         assert_eq!(album(&db_path), "Restored Album");
+    }
+
+    #[test]
+    fn restore_of_a_damaged_backup_with_a_readable_header_keeps_the_catalog() {
+        use std::io::{Seek, SeekFrom, Write};
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let db_path = temp.path().join("music-library.sqlite3");
+        drop(seeded_file_database(&db_path, "active", "Active Album"));
+        let backup_dir = backup_directory_for_db_path(&db_path).expect("backup directory");
+        fs::create_dir_all(&backup_dir).expect("create backup directory");
+        let backup_path = backup_dir.join("music-library-test-before-import.sqlite3");
+        let backup = seeded_file_database(&backup_path, "restored", "Restored Album");
+        let page_size: u64 = backup
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .expect("page size");
+        let tracks_page: u64 = backup
+            .query_row(
+                "SELECT rootpage FROM sqlite_master WHERE type='table' AND name='tracks'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("tracks root page");
+        drop(backup);
+        assert!(tracks_page > 1, "the header page must stay intact");
+
+        // Overwrite one table page in place: same file size, same readable header.
+        let size = fs::metadata(&backup_path).expect("metadata").len();
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(&backup_path)
+            .expect("open backup");
+        file.seek(SeekFrom::Start((tracks_page - 1) * page_size))
+            .expect("seek");
+        file.write_all(&vec![0xFF; page_size as usize])
+            .expect("damage page");
+        drop(file);
+        assert_eq!(fs::metadata(&backup_path).expect("metadata").len(), size);
+        assert_eq!(
+            read_database_schema_version(&backup_path).expect("readable header"),
+            LATEST_SCHEMA_VERSION
+        );
+
+        let error = restore_database_backup(&db_path, &backup_path.display().to_string())
+            .expect_err("reject the damaged backup");
+        let message = format!("{error:#}");
+        assert!(message.contains("quick_check reported"), "{message}");
+        assert!(message.contains("was not changed"), "{message}");
+
+        let (album, tracks): (String, i64) = Connection::open(&db_path)
+            .and_then(|conn| {
+                conn.query_row(
+                    "SELECT album, (SELECT COUNT(*) FROM tracks) FROM albums",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .expect("read the active catalog");
+        assert_eq!((album.as_str(), tracks), ("Active Album", 1));
+        for suffix in ["", "-wal", "-shm"] {
+            let leftover = format!("music-library.sqlite3.restoring{suffix}");
+            assert!(!temp.path().join(&leftover).exists(), "{leftover}");
+        }
     }
 
     #[test]

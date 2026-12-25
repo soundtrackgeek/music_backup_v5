@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.237.7] - 2026-12-25
+
+### Fixed
+
+- Restoring a backup now runs SQLite's `quick_check` on the finished copy before it replaces the catalog. A damaged backup whose header is still readable used to pass the schema and file-size checks; it is now rejected and the current catalog stays in place.
+
 ## [0.237.6] - 2026-12-24
 
 ### Added
