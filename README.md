@@ -1,6 +1,6 @@
 # Music Library
 
-Current version: **0.238.0**
+Current version: **0.238.1**
 
 ## TMDB Movie & TV Score Credits (0.223.0)
 

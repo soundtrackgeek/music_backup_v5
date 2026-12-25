@@ -5820,7 +5820,7 @@ fn parse_whole_number(value: &str) -> Option<i32> {
     }
 }
 
-fn parse_year_value(value: &str) -> Option<i32> {
+pub(crate) fn parse_year_value(value: &str) -> Option<i32> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return None;

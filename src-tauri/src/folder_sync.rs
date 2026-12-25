@@ -1871,7 +1871,7 @@ fn ensure_replacement_identity_matches(
     let expected = (
         crate::identity::display_key(&first.album_artist),
         crate::identity::display_key(&first.album),
-        crate::identity::display_key(&first.year),
+        replacement_year_key(&first.year),
     );
     let existing = existing_records
         .iter()
@@ -1879,7 +1879,7 @@ fn ensure_replacement_identity_matches(
             (
                 crate::identity::display_key(&record[15]),
                 crate::identity::display_key(&record[3]),
-                crate::identity::display_key(&record[10]),
+                replacement_year_key(&record[10]),
             )
         })
         .collect::<BTreeSet<_>>();
@@ -1890,6 +1890,28 @@ fn ensure_replacement_identity_matches(
         );
     }
     Ok(())
+}
+
+fn replacement_year_key(value: &str) -> String {
+    let trimmed = value.trim();
+    if let Some(year) = crate::importer::parse_year_value(trimmed)
+        .filter(|year| (1000..=9999).contains(year))
+    {
+        return year.to_string();
+    }
+    if let Some(year) = trimmed
+        .parse::<id3::frame::Timestamp>()
+        .ok()
+        .filter(|timestamp| {
+            timestamp.month.is_none_or(|month| (1..=12).contains(&month))
+                && timestamp.day.is_none_or(|day| (1..=31).contains(&day))
+        })
+        .map(|timestamp| timestamp.year)
+        .filter(|year| (1000..=9999).contains(year))
+    {
+        return year.to_string();
+    }
+    crate::identity::display_key(trimmed)
 }
 
 fn matching_track_count(scan: &FolderScan, existing_records: &[[String; 17]]) -> usize {
@@ -3468,5 +3490,151 @@ mod tests {
         .expect_err("cancelled build");
         assert!(error.to_string().contains("cancelled safely"));
         assert!(!output.exists());
+    }
+
+    #[test]
+    fn replacement_snapshot_matches_full_tdrc_date_against_catalog_year() {
+        let temp = tempdir().expect("tempdir");
+        let inbox = temp.path().join("Inbox");
+        let source = inbox.join("Album Artist - Score Album (2026)");
+        let destination = temp
+            .path()
+            .join("Library")
+            .join("Album Artist - Score Album (2026)");
+        fs::create_dir_all(&source).expect("source folder");
+        fs::create_dir_all(&destination).expect("destination folder");
+        let source_track = source.join("01.mp3");
+        write_tagged_mp3(&source_track, "Score Album");
+        let mut tag = Tag::read_from_path(&source_track).expect("read source tag");
+        tag.set_text("TDRC", "2026-06-24");
+        tag.write_to_path(&source_track, Version::Id3v24)
+            .expect("write full tdrc");
+        write_tagged_mp3(&destination.join("01.mp3"), "Score Album");
+        let conn = Connection::open_in_memory().expect("database");
+        create_catalog(&conn);
+        conn.execute(
+            "INSERT INTO tracks (id, display_artist, album_id, disc_number, album, love, rating, normalized_rating, title, track_number, year, release_year, album_unique_id, file_path, filename, album_artist_display, time_seconds) VALUES (1, 'Track Artist; Guest', 'stable-id', 1, 'Score Album', 'L', '3.5', 70, 'Track Title', 1, 2026, 2026, 'stable-id', ?1, '01.mp3', 'Album Artist', 125)",
+            [display_path(&destination)],
+        )
+        .expect("catalog track");
+        conn.execute(
+            "INSERT INTO raw_tracks (id, disc_number, rating, track_number, year_value, release_year, file_path, filename, time_value, title) VALUES (1, '1', '3.5', '1', '2026', '2026', ?1, '01.mp3', '2:05', 'Track Title')",
+            [display_path(&destination)],
+        )
+        .expect("raw catalog track");
+        let output = temp
+            .path()
+            .join(SNAPSHOT_DIRECTORY)
+            .join("album-folder-batch-replace-tdrc.tsv");
+
+        let result = build_batch_snapshot(
+            &conn,
+            &inbox,
+            &[BatchAlbumInput {
+                source,
+                destination: destination.clone(),
+                action: BatchAlbumAction::Replace,
+            }],
+            &output,
+            &AtomicBool::new(false),
+            &mut |_, _, _| {},
+        )
+        .expect("replacement snapshot should match year from full TDRC date");
+
+        assert_eq!(result.albums[0].action, BatchAlbumAction::Replace);
+        let mut reader = csv::ReaderBuilder::new()
+            .delimiter(b'\t')
+            .quoting(false)
+            .from_path(output)
+            .expect("read replacement snapshot");
+        let rows = reader.records().collect::<csv::Result<Vec<_>>>().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(&rows[0][10], "2026-06-24");
+        assert_eq!(&rows[0][12], "stable-id");
+    }
+
+    #[test]
+    fn replacement_year_key_normalizes_dates_and_rejects_mismatches() {
+        assert_eq!(replacement_year_key("2026"), "2026");
+        assert_eq!(replacement_year_key(" 2026-06-24 "), "2026");
+        assert_eq!(replacement_year_key("2026-06"), "2026");
+        assert_eq!(replacement_year_key("2026-06-24T12:30:00"), "2026");
+        assert_eq!(replacement_year_key("2026.0"), "2026");
+        assert_eq!(replacement_year_key("2025"), "2025");
+        assert_eq!(replacement_year_key(""), "");
+        assert_eq!(replacement_year_key("2026-00-24"), "2026-00-24");
+        assert_eq!(replacement_year_key("Unknown"), "unknown");
+
+        let make_scan = |year: &str| FolderScan {
+            canonical_folder: PathBuf::from(r"C:\Inbox\Album"),
+            fingerprint: FolderFingerprint {
+                digest: String::new(),
+                file_count: 1,
+                total_bytes: 0,
+            },
+            tracks: vec![ScannedTrack {
+                path: PathBuf::from(r"C:\Inbox\Album\01.mp3"),
+                display_artist: "Artist".to_owned(),
+                album: "Brothers In Arms".to_owned(),
+                genre: String::new(),
+                love: String::new(),
+                publisher: String::new(),
+                rating: None,
+                title: "Track".to_owned(),
+                disc_number: Some(1),
+                track_number: Some(1),
+                year: year.to_owned(),
+                release_year: "2026".to_owned(),
+                file_path: r"C:\Inbox\Album".to_owned(),
+                filename: "01.mp3".to_owned(),
+                album_artist: "Hideakira Kimura".to_owned(),
+                time: "3:00".to_owned(),
+            }],
+        };
+        let make_record = |year: &str| {
+            let mut record = std::array::from_fn(|_| String::new());
+            record[3] = "Brothers in Arms".to_owned();
+            record[10] = year.to_owned();
+            record[15] = "Hideakira Kimura".to_owned();
+            record
+        };
+        let destination = Path::new(r"G:\_BACKUP\SCORES\Hideakira Kimura - Brothers in Arms (2026)");
+
+        assert!(ensure_replacement_identity_matches(
+            &make_scan("2026-06-24"),
+            &[make_record("2026")],
+            destination,
+        )
+        .is_ok());
+        assert!(ensure_replacement_identity_matches(
+            &make_scan("2026"),
+            &[make_record("2026-06-24")],
+            destination,
+        )
+        .is_ok());
+        assert!(ensure_replacement_identity_matches(
+            &make_scan("2026-06-24"),
+            &[make_record("2026"), make_record("2026-06-24")],
+            destination,
+        )
+        .is_ok());
+        assert!(ensure_replacement_identity_matches(
+            &make_scan("2026-06-24"),
+            &[make_record("2025")],
+            destination,
+        )
+        .is_err());
+        assert!(ensure_replacement_identity_matches(
+            &make_scan("2026-06-24"),
+            &[make_record("")],
+            destination,
+        )
+        .is_err());
+        assert!(ensure_replacement_identity_matches(
+            &make_scan("2026-00-24"),
+            &[make_record("2026")],
+            destination,
+        )
+        .is_err());
     }
 }

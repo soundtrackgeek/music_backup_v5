@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.238.1] - 2026-12-25
+
+### Fixed
+
+- Folder-sync replacement matching now compares normalized calendar years (for example `2026-06-24`, `2026-06`, `2026-06-24T12:30:00`, or `2026.0` against `2026`) instead of raw `TDRC` text, so ID3v2.4 Inbox releases with full dates can replace existing catalog releases from the same year while keeping the raw `year_value` intact and still rejecting mismatched or invalid years.
+
 ## [0.238.0] - 2026-12-25
 
 ### Added
