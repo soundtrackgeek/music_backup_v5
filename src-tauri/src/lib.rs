@@ -1382,7 +1382,7 @@ async fn auto_resolve_artist(
     })
     .await
     .map_err(|error| format!("Artist auto-resolve task failed: {error}"))?
-    .map_err(|error| error.to_string())
+    .map_err(|error| format!("{error:#}"))
 }
 
 #[cfg(not(test))]

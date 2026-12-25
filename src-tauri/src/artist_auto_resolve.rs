@@ -149,6 +149,18 @@ fn save_match(
     })
 }
 
+/// Reports a temporary provider failure as "busy", which tells the UI to wait
+/// and retry this artist instead of failing the rest of the batch.
+#[cfg(not(test))]
+fn mark_busy(result: &mut ArtistAutoResolveResult, error: &anyhow::Error) -> bool {
+    let Some(reason) = crate::http::temporary_failure(error) else {
+        return false;
+    };
+    result.status = "busy".into();
+    result.message = format!("MusicBrainz is busy or unreachable; nothing was saved: {reason}");
+    true
+}
+
 #[cfg(not(test))]
 pub(crate) fn resolve_for_app(app: &AppHandle, id: &str) -> Result<ArtistAutoResolveResult> {
     let (conn, _) = db::open(app)?;
@@ -166,15 +178,24 @@ pub(crate) fn resolve_for_app(app: &AppHandle, id: &str) -> Result<ArtistAutoRes
         "artist:\"{}\"",
         snapshot.name.replace('\\', "\\\\").replace('"', "\\\"")
     );
-    let response: SearchResponse = crate::http::musicbrainz()
+    let response = crate::http::musicbrainz()
         .get(MUSICBRAINZ_ARTIST_URL)
         .query("query", &query)
         .query("limit", "100")
         .query("fmt", "json")
         .call()
-        .context("Could not search MusicBrainz")?
-        .into_json()
-        .context("Could not read MusicBrainz artist search")?;
+        .context("Could not search MusicBrainz");
+    let response: SearchResponse = match response {
+        Ok(response) => response,
+        Err(error) => {
+            if mark_busy(&mut result, &error) {
+                return Ok(result);
+            }
+            return Err(error);
+        }
+    }
+    .into_json()
+    .context("Could not read MusicBrainz artist search")?;
     let matched = exact_match(&snapshot.name, &response);
     result.candidates = response
         .artists
@@ -214,9 +235,10 @@ pub(crate) fn resolve_for_app(app: &AppHandle, id: &str) -> Result<ArtistAutoRes
             }
         }
         Ok(false) => result.message = "Skipped because the artist changed during the search. Your latest edits were preserved.".into(),
+        Err(error) if mark_busy(&mut result, &error) => {}
         Err(error) => {
             result.status = "failed".into();
-            result.message = format!("Update failed; no MBID or info was saved: {error}");
+            result.message = format!("Update failed; no MBID or info was saved: {error:#}");
         }
     }
     Ok(result)

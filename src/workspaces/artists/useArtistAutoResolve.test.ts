@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { autoResolveArtist, listArtists } from "../../backend";
 import { createArtistListRequest } from "../../app/requests";
 import type { ArtistListRequest, ArtistSummary } from "../../types";
@@ -9,6 +9,8 @@ import { useArtistAutoResolve } from "./useArtistAutoResolve";
 vi.mock("../../backend", () => ({ autoResolveArtist: vi.fn(), listArtists: vi.fn() }));
 const artists = Array.from({ length: 12 }, (_, index) => ({ id: `artist-${index}`, name: `Artist ${index}`, musicBrainzMbid: null } as ArtistSummary));
 const updated = (id: string): ArtistAutoResolveResult => ({ artistId: id, artistName: id, status: "updated", candidates: [], message: "Updated" });
+const busy = (id: string): ArtistAutoResolveResult => ({ ...updated(id), status: "busy", message: "HTTP 503" });
+afterEach(() => { vi.useRealTimers(); });
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(listArtists).mockImplementation(async (request) => ({ rows: artists.slice(request.offset, request.offset + request.limit), total: artists.length, limit: request.limit, offset: request.offset }));
@@ -78,5 +80,65 @@ describe("artist auto-resolve batches", () => {
     await act(async () => { await result.current.start(); });
     expect(result.current.message).toContain("No artists without an MBID");
     expect(autoResolveArtist).not.toHaveBeenCalled();
+  });
+
+  it("waits for a busy provider and retries the same artist before continuing", async () => {
+    vi.useFakeTimers();
+    vi.mocked(autoResolveArtist).mockResolvedValueOnce(busy("artist-0"));
+    const { result } = renderHook(() => useArtistAutoResolve(createArtistListRequest(), vi.fn()));
+    act(() => result.current.setCount("2"));
+    let run!: Promise<void>;
+    await act(async () => { run = result.current.start(); await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.retryIn).toBe(21);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(result.current.retryIn).toBe(1);
+    expect(autoResolveArtist).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); await run; });
+    expect(vi.mocked(autoResolveArtist).mock.calls.map(([id]) => id)).toEqual(["artist-0", "artist-0", "artist-1"]);
+    expect(result.current.results.map((row) => row.status)).toEqual(["updated", "updated"]);
+    expect(result.current.retryIn).toBe(0);
+  });
+
+  it("gives up after repeated waits and leaves the remaining artists untried", async () => {
+    vi.useFakeTimers();
+    vi.mocked(autoResolveArtist).mockImplementation(async (id) => busy(id));
+    const { result } = renderHook(() => useArtistAutoResolve(createArtistListRequest(), vi.fn()));
+    await act(async () => { const run = result.current.start(); await vi.advanceTimersByTimeAsync(63_000); await run; });
+    expect(autoResolveArtist).toHaveBeenCalledTimes(4);
+    expect(result.current.results).toEqual([{ ...busy("artist-0"), status: "failed" }]);
+    expect(result.current.message).toContain("Stopped after 1 of 10 artists; the rest were not tried");
+    expect(result.current.running).toBe(false);
+  });
+
+  it("stops immediately while waiting for a busy provider", async () => {
+    vi.useFakeTimers();
+    vi.mocked(autoResolveArtist).mockImplementation(async (id) => busy(id));
+    const { result } = renderHook(() => useArtistAutoResolve(createArtistListRequest(), vi.fn()));
+    let run!: Promise<void>;
+    await act(async () => { run = result.current.start(); await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { result.current.stop(); await run; });
+    expect(autoResolveArtist).toHaveBeenCalledTimes(1);
+    expect(result.current.results).toEqual([]);
+    expect(result.current.message).toContain("Stopped after 0 of 10");
+    expect(result.current.running).toBe(false);
+  });
+
+  it("retries only failed artists and replaces their rows in place", async () => {
+    vi.mocked(autoResolveArtist).mockImplementation(async (id) => {
+      if (id === "artist-1") throw new Error("Bad response");
+      return updated(id);
+    });
+    const { result } = renderHook(() => useArtistAutoResolve(createArtistListRequest(), vi.fn()));
+    act(() => result.current.setCount("3"));
+    await act(async () => { await result.current.start(); });
+    vi.mocked(autoResolveArtist).mockClear().mockImplementation(async (id) => updated(id));
+    vi.mocked(listArtists).mockClear();
+    await act(async () => { await result.current.retryFailed(); });
+    expect(vi.mocked(autoResolveArtist).mock.calls).toEqual([["artist-1"]]);
+    expect(listArtists).not.toHaveBeenCalled();
+    expect(result.current.results.map((row) => [row.artistId, row.status])).toEqual([
+      ["artist-0", "updated"], ["artist-1", "updated"], ["artist-2", "updated"],
+    ]);
+    expect(result.current.message).toBe("Finished checking 1 artist.");
   });
 });

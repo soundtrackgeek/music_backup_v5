@@ -569,3 +569,27 @@ fn local_services_on_different_ports_have_independent_circuits() {
         "musicbrainz.org"
     );
 }
+
+#[test]
+fn temporary_failures_are_recognized_through_context() {
+    use anyhow::Context;
+    let failure = |error: ureq::Error| {
+        let error = Err::<(), _>(error).context("Could not search").unwrap_err();
+        temporary_failure(&error)
+    };
+    for status in [429, 502, 503, 504] {
+        assert_eq!(
+            failure(ureq::Error::Status(status, response(status, &[]))),
+            Some(format!("server busy, HTTP {status}"))
+        );
+    }
+    assert_eq!(
+        failure(transport_error("Provider temporarily unavailable")),
+        Some("Provider temporarily unavailable".into())
+    );
+    assert_eq!(
+        failure(ureq::Error::Status(400, response(400, &[]))),
+        None
+    );
+    assert_eq!(temporary_failure(&anyhow::anyhow!("database is locked")), None);
+}

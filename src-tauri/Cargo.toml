@@ -1,6 +1,6 @@
 [package]
 name = "music-library"
-version = "0.237.8"
+version = "0.238.0"
 description = "Local-first MusicBee TSV library app"
 authors = ["jtill"]
 edition = "2021"

@@ -483,6 +483,23 @@ fn apply_discogs_headers(state: &mut HostState, response: &ureq::Response, now: 
     }
 }
 
+/// Describes a temporary provider failure (overload, open circuit or network
+/// outage) found anywhere in an error chain. Permanent failures return `None`.
+pub fn temporary_failure(error: &anyhow::Error) -> Option<String> {
+    error
+        .chain()
+        .find_map(|cause| match cause.downcast_ref::<ureq::Error>()? {
+            ureq::Error::Status(status @ (429 | 502 | 503 | 504), _) => {
+                Some(format!("server busy, HTTP {status}"))
+            }
+            ureq::Error::Status(..) => None,
+            ureq::Error::Transport(error) => Some(
+                std::error::Error::source(error)
+                    .map_or_else(|| error.kind().to_string(), |source| source.to_string()),
+            ),
+        })
+}
+
 fn transport_error(message: &str) -> ureq::Error {
     io::Error::new(io::ErrorKind::WouldBlock, message).into()
 }

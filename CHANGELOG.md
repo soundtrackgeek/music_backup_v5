@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.238.0] - 2026-12-25
+
+### Added
+
+- **Unresolved artists → Auto-resolve** has a **Retry failed** button that runs only the failed artists again and keeps the other results.
+
+### Fixed
+
+- Auto-resolve no longer fails a whole batch when MusicBrainz is busy or unreachable. It shows a countdown, waits about 20 seconds and retries the same artist, up to three times. If that doesn't help, it stops and leaves the remaining artists untried. **Stop** ends the wait at once.
+- Failed auto-resolve results now show the underlying reason, such as HTTP 503, and failures are counted separately from artists that need review.
+
 ## [0.237.8] - 2026-12-25
 
 ### Added
