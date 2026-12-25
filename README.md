@@ -1,5 +1,7 @@
 # Music Library
 
+Current version: **0.237.8**
+
 ## TMDB Movie & TV Score Credits (0.223.0)
 
 Connect your free TMDB Read Access Token (or API Key) in **Settings → Providers → Score credits · TMDB** (or `TMDB_API_READACCESSTOKEN` / `TMDB_API_KEY` in `.env` during local development) to enrich movie and TV score albums (excluding video game scores) with permanent local credits:
