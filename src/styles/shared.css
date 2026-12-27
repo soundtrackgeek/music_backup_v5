@@ -2667,6 +2667,13 @@ button {
 :root[data-theme="dark"] .run-status-failed,
 :root[data-theme="dark"] .run-status-invalid,
 :root[data-theme="dark"] .run-status-missing,
+.retryable-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 :root[data-theme="dark"] .error-message {
   color: #ffb5ad;
   background: #3a1d1b;

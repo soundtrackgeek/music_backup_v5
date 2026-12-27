@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 const READERS: usize = 4;
 const WAIT: Duration = Duration::from_secs(15);
+// Reads queue for longer: the first queries after a cold start can each take many
+// seconds, and failing one leaves a page empty.
+const READ_WAIT: Duration = Duration::from_secs(60);
 static POOLS: OnceLock<Mutex<HashMap<PathBuf, Weak<ConnectionPool>>>> = OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,7 +77,21 @@ pub(crate) fn pool_for_path(path: &Path) -> Result<Arc<ConnectionPool>> {
 
 impl ConnectionPool {
     pub(super) fn checkout(self: &Arc<Self>, access: Access) -> Result<CatalogConnection> {
-        let deadline = Instant::now() + WAIT;
+        self.checkout_within(
+            access,
+            match access {
+                Access::Read => READ_WAIT,
+                Access::Write => WAIT,
+            },
+        )
+    }
+
+    fn checkout_within(
+        self: &Arc<Self>,
+        access: Access,
+        wait: Duration,
+    ) -> Result<CatalogConnection> {
+        let deadline = Instant::now() + wait;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while state.exclusive
             || match access {
@@ -385,6 +402,42 @@ mod tests {
         assert_eq!(value(), 2);
         drop(readers);
         assert_eq!(pool.state.lock().unwrap().idle_readers.len(), READERS);
+    }
+
+    #[test]
+    fn a_reader_beyond_the_limit_queues_until_one_is_returned() {
+        let (_dir, pool) = fixture();
+        let mut readers: Vec<_> = (0..READERS)
+            .map(|_| pool.checkout(Access::Read).unwrap())
+            .collect();
+        let error = pool
+            .checkout_within(Access::Read, Duration::from_millis(20))
+            .err()
+            .expect("all readers are in use");
+        assert!(error.to_string().contains("Catalog connections are busy"));
+        let waiting = pool.clone();
+        let task = std::thread::spawn(move || waiting.checkout(Access::Read).map(drop));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!task.is_finished());
+        readers.pop();
+        task.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn search_index_check_notices_missing_and_deleted_documents() {
+        let (_dir, pool) = fixture();
+        let conn = pool.checkout(Access::Write).unwrap();
+        let current = || super::super::search_indexes_current(&conn).unwrap();
+        assert!(current());
+        conn.execute(
+            "INSERT INTO track_search_fts(track_id, title) VALUES('t', 'Song')",
+            [],
+        )
+        .unwrap();
+        assert!(!current());
+        conn.execute("DELETE FROM track_search_fts WHERE track_id='t'", [])
+            .unwrap();
+        assert!(current());
     }
 
     #[test]

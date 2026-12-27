@@ -1,3 +1,4 @@
+import { RetryableError } from "../../components/RetryableError";
 import { ListeningHistoryFields } from "../../components/catalog/ListeningHistoryFields";
 import { SoundSearch } from "./SoundSearch";
 import { SearchWorkspace } from "../SearchWorkspace";
@@ -1165,7 +1166,7 @@ export function SearchView({
           </div>
         </div>
 
-        {browseError ? <p className="error-message">{browseError}</p> : null}
+        <RetryableError message={browseError} onRetry={() => setRequest((previous) => ({ ...previous }))} />
         <ResultTable
           unbounded
           response={response}

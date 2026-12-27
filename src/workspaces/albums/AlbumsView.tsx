@@ -1,3 +1,4 @@
+import { RetryableError } from "../../components/RetryableError";
 import { AuroraPlaybackActions } from "../../components/AuroraPlaybackActions";
 import {
   RotateCcw,
@@ -434,7 +435,7 @@ export function AlbumsView({
           </div>
         </div>
 
-        {albumError ? <p className="error-message">{albumError}</p> : null}
+        <RetryableError message={albumError} onRetry={() => setAlbumRequest((previous) => ({ ...previous }))} />
         <AlbumIndexTable
           response={albumResponse}
           selectedAlbumId={selectedAlbumId}

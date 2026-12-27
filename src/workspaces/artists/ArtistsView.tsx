@@ -1,3 +1,4 @@
+import { RetryableError } from "../../components/RetryableError";
 import { ArtistsWorkspace, ArtistDetailTabs } from "../ArtistsWorkspace";
 import { NewReleases } from "../../components/NewReleases";
 import {
@@ -406,7 +407,7 @@ export function ArtistsView({
           </div>
         </div>
 
-        {artistError ? <p className="error-message">{artistError}</p> : null}
+        <RetryableError message={artistError} onRetry={() => setArtistRequest((previous) => ({ ...previous }))} />
         {unresolved ? <UnresolvedArtistTable response={artistResponse} selectedArtistId={selectedArtistId}
           onSelect={(id) => { selectArtist(id); setArtistDetailTab("artist-info"); }} /> : <ArtistIndexTable
           response={artistResponse}

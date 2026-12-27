@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.238.2] - 2026-12-27
+
+### Added
+
+- Search, Albums, Artists, Genres and Charts show a **Retry** button when their list fails to load, so the app no longer has to be restarted.
+
+### Fixed
+
+- **Starting Music Library no longer shows "Catalog connections are busy" as easily**: every search first checked the search index by reading its copy of every track's text, which took over 8 seconds from a cold disk on a catalog with 1.1 million tracks. It now counts a small table that holds one row per track.
+- Catalog reads now wait up to 60 seconds for a free connection instead of failing after 15.
+- Startup no longer loads Statistics twice at the same time.
+
 ## [0.238.1] - 2026-12-25
 
 ### Fixed

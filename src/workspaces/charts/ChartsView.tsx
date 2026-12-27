@@ -1,3 +1,4 @@
+import { RetryableError } from "../../components/RetryableError";
 import { ListeningHistoryFields } from "../../components/catalog/ListeningHistoryFields";
 import {
   createChartConfig,
@@ -1047,9 +1048,7 @@ export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" |
                 </span>
               </div>
 
-              {chartError ? (
-                <p className="error-message">{chartError}</p>
-              ) : null}
+              <RetryableError message={chartError} onRetry={() => setChartConfig((previous) => ({ ...previous }))} />
               <ChartResults
                 response={chartResponse}
                 config={chartConfig}

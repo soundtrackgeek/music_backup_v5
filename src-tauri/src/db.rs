@@ -386,8 +386,11 @@ fn count_rows(conn: &Connection, table: &str) -> Result<i64> {
 fn search_indexes_current(conn: &Connection) -> Result<bool> {
     let album_count = count_rows(conn, "albums")?;
     let track_count = count_rows(conn, "tracks")?;
-    let album_fts_count = count_rows(conn, "album_search_fts")?;
-    let track_fts_count = count_rows(conn, "track_search_fts")?;
+    // FTS5 keeps one docsize row per document. Counting the virtual table instead
+    // scans its copy of every track's text, which takes seconds from a cold disk,
+    // and this runs before every search.
+    let album_fts_count = count_rows(conn, "album_search_fts_docsize")?;
+    let track_fts_count = count_rows(conn, "track_search_fts_docsize")?;
 
     Ok(album_count == album_fts_count && track_count == track_fts_count)
 }

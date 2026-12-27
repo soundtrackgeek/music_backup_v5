@@ -1,6 +1,6 @@
 # Music Library
 
-Current version: **0.238.1**
+Current version: **0.238.2**
 
 ## TMDB Movie & TV Score Credits (0.223.0)
 
@@ -336,7 +336,7 @@ Music Library 0.158.0 adds a persistent job system and global **Activity Center*
 
 Music Library 0.161.1 virtualizes large lists with measured rows and a small overscan buffer. Library Completion album and artist queues and the Artist and Genre tables mount only the visible rows once a list exceeds 40 items; scroll them to reach the complete loaded result set. Search results, Chart results, the selected Playlist Builder playlist, and both Updates lists instead show every row at full height (including 200-row pages) so the page itself scrolls, with no inner vertical scroll bar. Table headers remain sticky, saved column widths and horizontal scrolling still work, and selection, verification checkboxes, keyboard focus, reordering, exports, and playlist saves use the full data set. Verification events keep unchanged candidate rows intact.
 
-The app reuses SQLite connections across commands. Catalog migrations run once at desktop startup or on the first database operation in an Aurora bridge request, then run again after an in-app restore. Schema 59 makes the legacy UK-to-GB origin repair a one-time migration. Search, catalog revision checks, artist/genre browsing, statistics, provider cache reads, and other read-only queries share up to four readers alongside one cached writer. Overlapping commands can use temporary writer handles when a provider/import workflow retains the cached connection during network or file work; SQLite serializes write transactions. Connections use a 32 MiB page-cache budget and up to 256 MiB of memory-mapped reads; SQLite allocates resources as needed. Restore and rollback drain these connections before replacing the catalog, and clean exit runs bounded `PRAGMA optimize` before the WAL checkpoint. The existing **Settings → Performance Proof** probe remains available.
+The app reuses SQLite connections across commands. Catalog migrations run once at desktop startup or on the first database operation in an Aurora bridge request, then run again after an in-app restore. Schema 59 makes the legacy UK-to-GB origin repair a one-time migration. Search, catalog revision checks, artist/genre browsing, statistics, provider cache reads, and other read-only queries share up to four readers alongside one cached writer. When all four are in use, further reads queue for up to 60 seconds; if a list still fails to load, its error has a **Retry** button. Overlapping commands can use temporary writer handles when a provider/import workflow retains the cached connection during network or file work; SQLite serializes write transactions. Connections use a 32 MiB page-cache budget and up to 256 MiB of memory-mapped reads; SQLite allocates resources as needed. Restore and rollback drain these connections before replacing the catalog, and clean exit runs bounded `PRAGMA optimize` before the WAL checkpoint. The existing **Settings → Performance Proof** probe remains available.
 
 Music Library 0.157.6 serves album covers, Last.fm portraits, and Library Completion artwork through a local thumbnail protocol. List covers use 96 px, grids and hover previews use 300 px, and large album details use 600 px images. See [Cover thumbnails](#cover-thumbnails).
 

@@ -369,6 +369,9 @@ export function useCatalogWorkspace({
             (run) => run.status === "completed" && Boolean(run.backupPath),
           ) ?? null,
         );
+        // At startup loadData is already fetching these. Statistics is the slowest
+        // query, and a second copy would take another of the four catalog readers.
+        if (reason === "baseline") return;
         void Promise.all([getLibraryStatus(), getStatistics()])
           .then(([nextStatus, nextStatistics]) => {
             if (disposed) return;

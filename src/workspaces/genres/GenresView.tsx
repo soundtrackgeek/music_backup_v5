@@ -1,3 +1,4 @@
+import { RetryableError } from "../../components/RetryableError";
 import {
   RotateCcw,
   Database,
@@ -261,7 +262,7 @@ export function GenresView({
           </div>
         </div>
 
-        {genreError ? <p className="error-message">{genreError}</p> : null}
+        <RetryableError message={genreError} onRetry={() => setGenreRequest((previous) => ({ ...previous }))} />
         <GenreIndexTable
           response={genreResponse}
           selectedGenreId={selectedGenreId}
