@@ -210,6 +210,44 @@
   align-items: flex-start;
 }
 
+.chart-results-heading {
+  flex-wrap: wrap;
+}
+
+/* A fixed width keeps the filters still while the row count changes. */
+.chart-results-heading > div:first-child {
+  min-width: 190px;
+}
+
+.chart-live-filters {
+  display: flex;
+  flex: 1 1 480px;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chart-live-filters input {
+  flex: 1 1 110px;
+  min-width: 0;
+  height: 38px;
+  border: 1px solid #cfd9d5;
+  border-radius: 8px;
+  padding: 0 10px;
+  color: #17211e;
+  background: #fbfcfc;
+}
+
+:root[data-theme="dark"] .chart-live-filters input {
+  border-color: #35433e;
+  color: #f0f6f4;
+  background: #111815;
+}
+
+.chart-live-filters .chart-live-filter-year {
+  flex: 0 1 110px;
+}
+
 .chart-results .result-table-head,
 .chart-results .result-table-row {
   grid-template-columns:

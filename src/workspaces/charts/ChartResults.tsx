@@ -1,3 +1,4 @@
+import type { RankedChartRow } from "../../app/chartLiveFilters";
 import {
   type BrowseResponse,
   type ChartConfig,
@@ -61,6 +62,7 @@ import {
 
 export function ChartResults({
   response,
+  rankedRows,
   config,
   displaySort,
   onSort,
@@ -70,6 +72,8 @@ export function ChartResults({
   onOpenGenre,
 }: {
   response: BrowseResponse | null;
+  /** Rows to show, each with its place in the full chart. */
+  rankedRows: RankedChartRow[];
   config: ChartConfig;
   displaySort: BrowseSort | null;
   onSort: (field: string) => void;
@@ -98,12 +102,21 @@ export function ChartResults({
 
   const isTracks = response.view === "tracks";
 
+  if (rankedRows.length === 0) {
+    return (
+      <div className="empty-state large">
+        <FileSearch size={20} />
+        <span>No shown {isTracks ? "tracks" : "albums"} match these filters.</span>
+      </div>
+    );
+  }
+
   if (config.viewMode === "compact") {
     return (
       <div className="chart-list" role="list">
-        {response.rows.map((row, index) => (
+        {rankedRows.map(({ row, rank }) => (
           <article className="chart-list-row" role="listitem" key={row.id}>
-            <strong className="rank-number">{index + 1}</strong>
+            <strong className="rank-number">{rank}</strong>
             <AlbumCover row={row} className="cover-list" previewOnHover />
             <div>
               <h3>
@@ -158,7 +171,7 @@ export function ChartResults({
 
     return (
       <div className="chart-grid" role="list" style={gridStyle}>
-        {response.rows.map((row, index) => {
+        {rankedRows.map(({ row, rank }) => {
           const albumTitle = isTracks
             ? row.title ?? "Untitled"
             : row.album ?? "Untitled";
@@ -174,7 +187,7 @@ export function ChartResults({
                 previewOnHover
               />
               <div className="chart-grid-meta">
-                <strong className="chart-grid-rank">#{index + 1}</strong>
+                <strong className="chart-grid-rank">#{rank}</strong>
                 <h3 className="chart-grid-title" title={albumTitle}>
                   {albumTitle}
                 </h3>
@@ -481,10 +494,7 @@ export function ChartResults({
     field: config.rankingMetric,
     direction: config.sortDirection,
   };
-  const displayRows = response.rows.map((row, index) => ({
-    row,
-    rank: index + 1,
-  }));
+  const displayRows = [...rankedRows];
   if (displaySort) {
     displayRows.sort((left, right) => {
       if (displaySort.field === "lastPlayed") {

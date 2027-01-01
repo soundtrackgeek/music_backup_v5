@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.239.0] - 2027-01-01
+
+### Added
+
+- **Charts** has live **Album**, **Artist**, **Year** and **Genre** filters above the album and track rankings (plus **Track** for tracks). They narrow the shown rows as you type, and each row keeps its place in the full chart.
+
 ## [0.238.2] - 2026-12-27
 
 ### Added

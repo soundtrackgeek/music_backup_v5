@@ -69,9 +69,26 @@ import {
 import {
   ScoreCreditsChartPanel
 } from "./ScoreCreditsChartPanel";
+import { ChartLiveFilterBar } from "./ChartLiveFilterBar";
+import {
+  emptyChartLiveFilters,
+  filterRankedChartRows,
+  hasChartLiveFilters
+} from "../../app/chartLiveFilters";
+import { useMemo, useState } from "react";
 import type { AppModel } from "../../app/useAppController";
 export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" | "setChartTableSort" | "loadData" | "chartConfig" | "status" | "chartTotal" | "chartRows" | "savedCharts" | "chartLunaLaunch" | "setChartError" | "chartRequest" | "updateChartConfig" | "setChartBrowseView" | "updateChartFilters" | "genreSuggestionOptions" | "requestGenreSuggestionRefresh" | "advancedChartControlCount" | "applyChartTemplate" | "chartSourceFilterCount" | "originCountryOptions" | "settings" | "currentChartCompletenessRange" | "currentChartGridCoverSize" | "toggleChartColumn" | "isChartLoading" | "chartError" | "chartResponse" | "chartTableSort" | "sortChartBy" | "openTimelineAlbum" | "openArtistFromMusicMap" | "openGenreFromBrowse" | "artistChartActive" | "setArtistChartActive" | "artistChartRequest" | "artistChartResponse" | "artistChartError" | "isArtistChartLoading" | "updateArtistChartRequest" | "updateArtistChartFilters" | "resetArtistChart" | "scoreCreditsChartActive" | "setScoreCreditsChartActive" | "scoreCreditsSeed" | "setScoreCreditsSeed" | "catalogRefreshKey"> }) {
   const { setChartConfig, setChartTableSort, loadData, chartConfig, status, chartTotal, chartRows, savedCharts, chartLunaLaunch, setChartError, chartRequest, updateChartConfig, setChartBrowseView, updateChartFilters, genreSuggestionOptions, requestGenreSuggestionRefresh, advancedChartControlCount, applyChartTemplate, chartSourceFilterCount, originCountryOptions, settings, currentChartCompletenessRange, currentChartGridCoverSize, toggleChartColumn, isChartLoading, chartError, chartResponse, chartTableSort, sortChartBy, openTimelineAlbum, openArtistFromMusicMap, openGenreFromBrowse, artistChartActive, setArtistChartActive, artistChartRequest, artistChartResponse, artistChartError, isArtistChartLoading, updateArtistChartRequest, updateArtistChartFilters, resetArtistChart, scoreCreditsChartActive, setScoreCreditsChartActive, scoreCreditsSeed, setScoreCreditsSeed, catalogRefreshKey } = model;
+
+  const [liveFilters, setLiveFilters] = useState(emptyChartLiveFilters);
+  const chartView = chartConfig.request.view;
+  const rankedRows = useMemo(
+    () =>
+      chartResponse
+        ? filterRankedChartRows(chartResponse.rows, liveFilters, chartResponse.view)
+        : [],
+    [chartResponse, liveFilters],
+  );
 
   const contentControl = (
     <div
@@ -153,6 +170,7 @@ export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" |
                     }
                     setChartConfig(createChartConfig());
                     setChartTableSort(null);
+                    setLiveFilters(emptyChartLiveFilters);
                   }}
                 >
                   <RotateCcw size={18} />
@@ -1029,15 +1047,22 @@ export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" |
             </section>
 
             <TransitionRegion><section className="table-panel" aria-label="Chart results">
-              <div className="panel-heading compact">
+              <div className="panel-heading compact chart-results-heading">
                 <div>
                   <h2>{rankingLabel(chartConfig.rankingMetric)} chart</h2>
                   <p>
                     {isChartLoading
                       ? "Ranking"
-                      : `${formatNumber(chartRows)} shown from ${formatNumber(chartTotal)} matches`}
+                      : hasChartLiveFilters(liveFilters, chartView)
+                        ? `${formatNumber(rankedRows.length)} of ${formatNumber(chartRows)} shown rows match`
+                        : `${formatNumber(chartRows)} shown from ${formatNumber(chartTotal)} matches`}
                   </p>
                 </div>
+                <ChartLiveFilterBar
+                  view={chartView}
+                  filters={liveFilters}
+                  onChange={setLiveFilters}
+                />
                 <span className="run-status">
                   {chartConfig.request.view === "tracks"
                     ? "Track chart"
@@ -1051,6 +1076,7 @@ export function ChartsView({ model }: { model: Pick<AppModel, "setChartConfig" |
               <RetryableError message={chartError} onRetry={() => setChartConfig((previous) => ({ ...previous }))} />
               <ChartResults
                 response={chartResponse}
+                rankedRows={rankedRows}
                 config={chartConfig}
                 displaySort={chartTableSort}
                 onSort={sortChartBy}
