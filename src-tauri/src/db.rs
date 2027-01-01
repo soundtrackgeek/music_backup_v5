@@ -18,6 +18,7 @@ use crate::models::{
     ArtistTimelineArtist, ArtistTimelineRequest, ArtistTimelineResponse, ArtistTrackChartHistory,
     ArtistTrackHighlights, BillboardImportSummary, BillboardSinglesImportSummary, BrowseFilters,
     BrowseRequest, BrowseResponse, BrowseRow, BrowseSort, CatalogConcentrationStats, ChartConfig,
+    ChartFilterResponse, ChartLiveFilters, RankedChartRow,
     ConcentrationPoint, CountryCatalogStats, DecadeProgressStats, DiscoveryAlbumCompletionStory,
     DiscoveryAlbumPoint, DiscoveryAnniversaryStory, DiscoveryArtistCompletionStory,
     DiscoveryArtistPoint, DiscoveryChartSnapshot, DiscoveryChartSnapshotRequest,
@@ -77,6 +78,7 @@ mod artist_chart_published;
 mod artists_genres;
 mod backups;
 pub(crate) mod catalog_copy;
+mod chart_filter;
 mod chart_imports;
 mod chart_reconcile;
 mod diagnostics;
@@ -134,6 +136,8 @@ pub use ai_snapshots::*;
 pub use artist_chart::*;
 pub use artist_chart_export::*;
 use artists_genres::*;
+#[cfg(not(test))]
+pub use chart_filter::filter_chart_for_app;
 pub use chart_imports::*;
 pub(crate) use chart_reconcile::*;
 pub use diagnostics::*;

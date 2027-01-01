@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.239.1] - 2027-01-01
+
+### Fixed
+
+- The live filters above a chart now search the whole ranking instead of only the rows loaded by **Limit**, so an album at #130 is found in a top 50 chart and shown as #130.
+
 ## [0.239.0] - 2027-01-01
 
 ### Added

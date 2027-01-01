@@ -119,7 +119,7 @@ pub fn run_cli_from_args() -> bool {
 use models::{
     AlbumDebutTimelineResponse, AppSettings, ArtistListRequest, ArtistListResponse,
     ArtistTimelineRequest, ArtistTimelineResponse, ArtistTrackHighlights, BillboardImportSummary,
-    BillboardSinglesImportSummary, BrowseRequest, BrowseResponse, CoverImportRequest,
+    BillboardSinglesImportSummary, BrowseRequest, BrowseResponse, ChartFilterResponse, ChartLiveFilters, CoverImportRequest,
     DatabaseBackup, DatabaseRestoreSummary, DiscoveryAnniversaryStory,
     DiscoveryChartSnapshot, DiscoveryChartSnapshotRequest, DiscoveryCompletionSnapshot,
     DiscoveryCompletionSnapshotRequest, DiscoveryDailyEditionSnapshotResponse,
@@ -2117,6 +2117,20 @@ async fn search_library(app: AppHandle, request: BrowseRequest) -> Result<Browse
     tauri::async_runtime::spawn_blocking(move || db::search_library_for_app(&app, request))
         .await
         .map_err(|error| format!("Search task failed: {error}"))?
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(test))]
+#[tauri::command]
+#[specta::specta]
+async fn filter_chart(
+    app: AppHandle,
+    request: BrowseRequest,
+    filters: ChartLiveFilters,
+) -> Result<ChartFilterResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || db::filter_chart_for_app(&app, request, filters))
+        .await
+        .map_err(|error| format!("Chart filter task failed: {error}"))?
         .map_err(|error| error.to_string())
 }
 

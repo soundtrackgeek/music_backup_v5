@@ -125,6 +125,7 @@ export const commands = {
 	listActivityJobs: () => __TAURI_INVOKE<Job[]>("list_activity_jobs"),
 	controlActivityJob: (id: number, action: string) => __TAURI_INVOKE<Job[]>("control_activity_job", { id, action }),
 	searchLibrary: (request: BrowseRequest) => __TAURI_INVOKE<BrowseResponse_Serialize>("search_library", { request }),
+	filterChart: (request: BrowseRequest, filters: ChartLiveFilters) => __TAURI_INVOKE<ChartFilterResponse_Serialize>("filter_chart", { request, filters }),
 	listArtists: (request: ArtistListRequest) => __TAURI_INVOKE<ArtistListResponse_Serialize>("list_artists", { request }),
 	getArtistChart: (request: ArtistChartRequest) => __TAURI_INVOKE<ArtistChartResponse_Serialize>("get_artist_chart", { request }),
 	getArtistSplitContext: (artistId: string) => __TAURI_INVOKE<ArtistSplitContext>("get_artist_split_context", { artistId }),
@@ -1689,6 +1690,29 @@ export type ChartConfig_Serialize = {
 	 *  Charts saved before this field existed, and album or track charts, leave it empty.
 	 */
 	artistChart: ArtistChartRequest | null,
+};
+
+export type ChartFilterResponse = ChartFilterResponse_Serialize | ChartFilterResponse_Deserialize;
+
+export type ChartFilterResponse_Deserialize = {
+	rows: RankedChartRow_Deserialize[],
+	/**  Every match in the chart, including any beyond the returned rows. */
+	total: number,
+};
+
+export type ChartFilterResponse_Serialize = {
+	rows: RankedChartRow_Serialize[],
+	/**  Every match in the chart, including any beyond the returned rows. */
+	total: number,
+};
+
+/**  Text typed above a chart. It narrows the ranking without renumbering it. */
+export type ChartLiveFilters = {
+	track: string,
+	album: string,
+	artist: string,
+	year: string,
+	genre: string,
 };
 
 export type ChartViewMode = "table" | "compact" | "grid";
@@ -4405,6 +4429,18 @@ export type RadarRelease = {
 	musicbrainzUrl: string,
 	owned: boolean,
 	onWishList: boolean,
+};
+
+export type RankedChartRow = RankedChartRow_Serialize | RankedChartRow_Deserialize;
+
+export type RankedChartRow_Deserialize = {
+	rank: number,
+	row: BrowseRow_Deserialize,
+};
+
+export type RankedChartRow_Serialize = {
+	rank: number,
+	row: BrowseRow_Serialize,
 };
 
 export type RatedAlbum = {

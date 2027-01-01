@@ -1,3 +1,4 @@
+import { filterRankedChartRows, type ChartLiveFilters, type RankedChartRow } from "./app/chartLiveFilters";
 import { getPreviewListeningTracks } from "./backend/listening";
 import { previewActivity, registerPreviewControl } from "./backend/activity";
 import { previewArtistId } from "./backend/artistIdentity";
@@ -6747,6 +6748,19 @@ export async function searchLibrary(request: BrowseRequest): Promise<BrowseRespo
   }
 
   return commands.searchLibrary(request);
+}
+
+/** Search a whole chart, past its limit, and return each match with its place in the ranking. */
+export async function filterChart(
+  request: BrowseRequest,
+  filters: ChartLiveFilters,
+): Promise<{ rows: RankedChartRow[]; total: number }> {
+  if (!isTauriRuntime()) {
+    const chart = await searchLibrary({ ...request, offset: 0, limit: Number.MAX_SAFE_INTEGER });
+    const rows = filterRankedChartRows(chart.rows, filters, request.view);
+    return { rows: rows.slice(0, 500), total: rows.length };
+  }
+  return commands.filterChart(request, filters);
 }
 
 export async function autoResolveArtist(artistId: string): Promise<ArtistAutoResolveResult> {

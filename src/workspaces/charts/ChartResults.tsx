@@ -63,6 +63,7 @@ import {
 export function ChartResults({
   response,
   rankedRows,
+  isSearching,
   config,
   displaySort,
   onSort,
@@ -74,6 +75,8 @@ export function ChartResults({
   response: BrowseResponse | null;
   /** Rows to show, each with its place in the full chart. */
   rankedRows: RankedChartRow[];
+  /** The filters are still being applied to the rest of the chart. */
+  isSearching: boolean;
   config: ChartConfig;
   displaySort: BrowseSort | null;
   onSort: (field: string) => void;
@@ -106,7 +109,11 @@ export function ChartResults({
     return (
       <div className="empty-state large">
         <FileSearch size={20} />
-        <span>No shown {isTracks ? "tracks" : "albums"} match these filters.</span>
+        <span>
+          {isSearching
+            ? "Searching the full chart…"
+            : `No ${isTracks ? "tracks" : "albums"} in this chart match these filters.`}
+        </span>
       </div>
     );
   }

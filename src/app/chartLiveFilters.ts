@@ -1,6 +1,6 @@
 import type { BrowseRow, BrowseView } from "../types";
 
-/** Text typed in the chart heading. It hides loaded rows and never changes the chart query. */
+/** Text typed in the chart heading. It narrows the ranking without renumbering it. */
 export type ChartLiveFilters = {
   track: string;
   album: string;
@@ -49,7 +49,10 @@ function matchesYear(year: number | null, input: string) {
   return year >= Number(range[1]) && year <= end;
 }
 
-/** Number every row by its place in the full chart, then keep the rows that match all filters. */
+/**
+ * Number every row by its place in the full chart, then keep the rows that match all filters.
+ * `src-tauri/src/db/chart_filter.rs` applies the same rules to rows that are not loaded.
+ */
 export function filterRankedChartRows(
   rows: BrowseRow[],
   filters: ChartLiveFilters,

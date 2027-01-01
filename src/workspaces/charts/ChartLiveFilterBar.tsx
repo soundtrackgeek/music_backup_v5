@@ -25,7 +25,7 @@ export function ChartLiveFilterBar({
   onChange: (filters: ChartLiveFilters) => void;
 }) {
   return (
-    <div className="chart-live-filters" role="group" aria-label="Filter shown rows, keeping their rank">
+    <div className="chart-live-filters" role="group" aria-label="Filter the chart, keeping each rank">
       {chartLiveFilterFields(view).map((field) => (
         <input
           className={`chart-live-filter-${field}`}
@@ -33,7 +33,7 @@ export function ChartLiveFilterBar({
           type="text"
           value={filters[field]}
           placeholder={fieldLabels[field]}
-          aria-label={`Filter shown rows by ${field}`}
+          aria-label={`Filter chart by ${field}`}
           title={field === "year" ? "A year or a range, for example 2026 or 1980-1989" : undefined}
           onChange={(event) => onChange({ ...filters, [field]: event.target.value })}
         />

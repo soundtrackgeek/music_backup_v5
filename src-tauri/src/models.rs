@@ -2390,6 +2390,32 @@ pub struct BrowseRow {
     pub last_played_at: Option<i64>,
 }
 
+/// Text typed above a chart. It narrows the ranking without renumbering it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartLiveFilters {
+    pub track: String,
+    pub album: String,
+    pub artist: String,
+    pub year: String,
+    pub genre: String,
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RankedChartRow {
+    pub rank: u32,
+    pub row: BrowseRow,
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartFilterResponse {
+    pub rows: Vec<RankedChartRow>,
+    /// Every match in the chart, including any beyond the returned rows.
+    pub total: u32,
+}
+
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowseResponse {
