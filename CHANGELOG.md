@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.239.2] - 2027-01-02
+
+### Fixed
+
+- **Aurora tag edits no longer get stuck on variable-bitrate MP3s without a Xing/VBRI header**: such files do not state their length, and the catalog could hold a different estimate than Symphonia's guess from the first 16 frames (204 against 187 seconds for a track on Paul Gilreath - No Retreat, No Surrender). The sync took that for another recording and refused the whole album with "requires reviewed reconciliation". It now also accepts the length at the first frame's bitrate and the length from counting every frame. A file whose audio fits none of them is still refused, and the catalog keeps its length.
+
+### Changed
+
+- When an Aurora sync needs a reviewed import, the error now gives the reason when it is known: a new track or disc number, a missing Album or Album Artist, a different length, or tracks that disagree on Album, Album Artist, Year or Publisher.
+
 ## [0.239.1] - 2027-01-01
 
 ### Fixed

@@ -365,6 +365,101 @@ pub(crate) fn mp3_header_duration_seconds(path: &Path) -> Option<f64> {
     mp3_header_duration_from_bytes(&buffer)
 }
 
+/// Lengths an MP3 without a Xing/Info or VBRI header can honestly be given: the whole
+/// file at its first frame's bitrate, as many tag readers assume, and the exact length
+/// from counting every frame. A variable-bitrate file without a header makes those, and
+/// Symphonia's guess from the first 16 frames, differ by many seconds.
+/// Reads the whole file, so call it only when the cheap lengths disagree.
+pub(crate) fn mp3_headerless_durations(path: &Path) -> Vec<f64> {
+    if mp3_header_duration_seconds(path).is_some() {
+        return Vec::new();
+    }
+    std::fs::read(path)
+        .map(|bytes| mp3_headerless_durations_from_bytes(&bytes))
+        .unwrap_or_default()
+}
+
+fn mp3_headerless_durations_from_bytes(bytes: &[u8]) -> Vec<f64> {
+    let mut at = 0_usize;
+    while let Some(id3) = bytes.get(at..at + 10).filter(|id3| &id3[..3] == b"ID3") {
+        let size = id3[6..10]
+            .iter()
+            .fold(0_usize, |size, byte| (size << 7) | usize::from(byte & 0x7f));
+        at += 10 + size + if id3[5] & 0x10 != 0 { 10 } else { 0 };
+    }
+    let mut end = bytes.len();
+    if end >= at + 128 && &bytes[end - 128..end - 125] == b"TAG" {
+        end -= 128;
+    }
+    let Some(audio) = bytes.get(at..end) else {
+        return Vec::new();
+    };
+    let mut position = 0;
+    let mut flat = None;
+    let mut counted = 0.0;
+    while position + 4 <= audio.len() {
+        // A frame counts only when another frame or the end of the audio follows it,
+        // so sync-like bytes inside damaged data are skipped.
+        let frame = mp3_frame(&audio[position..]).filter(|frame| {
+            let next = position + frame.bytes;
+            next == audio.len() || audio.get(next..).and_then(mp3_frame).is_some()
+        });
+        let Some(frame) = frame else {
+            position += 1;
+            continue;
+        };
+        flat.get_or_insert_with(|| {
+            (audio.len() - position) as f64 * 8.0 / f64::from(frame.bitrate_kbps * 1_000)
+        });
+        counted += frame.seconds;
+        position += frame.bytes;
+    }
+    flat.map(|flat| vec![flat, counted]).unwrap_or_default()
+}
+
+struct Mp3Frame {
+    bitrate_kbps: u32,
+    bytes: usize,
+    seconds: f64,
+}
+
+/// Parses an MPEG Layer III frame header at the start of `bytes`.
+fn mp3_frame(bytes: &[u8]) -> Option<Mp3Frame> {
+    const MPEG1_KBPS: [u32; 15] = [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ];
+    const MPEG2_KBPS: [u32; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    let header = bytes.get(..4)?;
+    let version = (header[1] >> 3) & 0x3;
+    if header[0] != 0xff
+        || header[1] & 0xe0 != 0xe0
+        || version == 1
+        || (header[1] >> 1) & 0x3 != 1
+        || !(1..=14).contains(&(header[2] >> 4))
+        || (header[2] >> 2) & 0x3 == 3
+    {
+        return None;
+    }
+    let (table, samples) = if version == 3 {
+        (MPEG1_KBPS, 1_152_u32)
+    } else {
+        (MPEG2_KBPS, 576)
+    };
+    let bitrate_kbps = table[usize::from(header[2] >> 4)];
+    let sample_rate = [44_100_u32, 48_000, 32_000][usize::from((header[2] >> 2) & 0x3)]
+        / match version {
+            3 => 1,
+            2 => 2,
+            _ => 4,
+        };
+    let padding = u32::from((header[2] >> 1) & 0x1);
+    Some(Mp3Frame {
+        bitrate_kbps,
+        bytes: (samples / 8 * bitrate_kbps * 1_000 / sample_rate + padding) as usize,
+        seconds: f64::from(samples) / f64::from(sample_rate),
+    })
+}
+
 fn mp3_header_duration_from_bytes(buffer: &[u8]) -> Option<f64> {
     let read_u32 = |at: usize| {
         buffer
@@ -457,6 +552,39 @@ mod tests {
             mp3_header_duration_from_bytes(&[0xff, 0xfb, 0x90, 0x64, 0, 0]),
             None
         );
+    }
+
+    #[test]
+    fn mp3_headerless_durations_give_the_flat_estimate_and_the_frame_count() {
+        let frame = |rates: u8, size: usize| {
+            let mut frame = vec![0xff, 0xfb, rates, 0x64];
+            frame.resize(size, 0);
+            frame
+        };
+        // 100 frames at 128 kbps, then 100 at 320 kbps, between an ID3v2 and an ID3v1 tag.
+        let mut bytes = b"ID3\x03\x00\x00\x00\x00\x01\x00".to_vec();
+        bytes.resize(10 + 128, 0);
+        for _ in 0..100 {
+            bytes.extend(frame(0x90, 417));
+        }
+        for _ in 0..100 {
+            bytes.extend(frame(0xe0, 1_044));
+        }
+        let audio_bytes = (bytes.len() - 138) as f64;
+        bytes.extend_from_slice(b"TAG");
+        bytes.resize(bytes.len() + 125, 0);
+
+        let durations = mp3_headerless_durations_from_bytes(&bytes);
+        assert_eq!(durations.len(), 2);
+        assert!((durations[0] - audio_bytes * 8.0 / 128_000.0).abs() < 0.001);
+        assert!((durations[1] - 200.0 * 1152.0 / 44_100.0).abs() < 0.001);
+        assert!(mp3_headerless_durations_from_bytes(b"not audio at all").is_empty());
+
+        // A file that states its own length needs no estimate.
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("xing.mp3");
+        fs::write(&path, crc_protected_xing_frame(8_202)).unwrap();
+        assert!(mp3_headerless_durations(&path).is_empty());
     }
 
     #[test]

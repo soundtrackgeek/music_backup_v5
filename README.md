@@ -1,6 +1,10 @@
 # Music Library
 
-Current version: **0.239.1**
+Current version: **0.239.2**
+
+## Aurora tag edits on MP3s without a length header (0.239.2)
+
+Some variable-bitrate MP3s do not say how long they are, so programs estimate different lengths for the same file. Tag edits from Aurora on such albums now reach the catalog instead of waiting for a reviewed import. When an edit still needs a reviewed import, Music Library names the track and what is different, and Aurora 0.90.2 or later shows it.
 
 ## TMDB Movie & TV Score Credits (0.223.0)
 

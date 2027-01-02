@@ -343,12 +343,18 @@ pub(crate) struct ExistingAlbumSyncCandidate {
     album_id: String,
     track_count: usize,
     prepared: Option<PreparedExistingAlbumSync>,
+    /// Why `prepared` is missing, for the user.
+    blocked_reason: Option<String>,
 }
 
 impl ExistingAlbumSyncCandidate {
     /// False when the edit needs a full reviewed import instead of an album-sized update.
     pub(crate) fn supports_album_sized_sync(&self) -> bool {
         self.prepared.is_some()
+    }
+
+    pub(crate) fn blocked_reason(&self) -> Option<&str> {
+        self.blocked_reason.as_deref()
     }
 
     pub(crate) fn folder(&self) -> &Path {
@@ -919,6 +925,7 @@ fn prepare_existing_album_scoped_sync(
     let header_map = HeaderMap::from_headers(&headers)?;
     let mut tracks = Vec::with_capacity(track_count);
     let mut fast_supported = true;
+    let mut blocked_reason = None;
     for values in scan.records(current_album.album_unique_id.as_deref()) {
         let scanned_record = StringRecord::from(values.into_iter().collect::<Vec<_>>());
         let scanned = TrackRow::from_record(&scanned_record, &header_map)?;
@@ -954,6 +961,9 @@ fn prepare_existing_album_scoped_sync(
             || raw_row_hash.as_deref() != Some(previous_row_hash.as_str())
         {
             fast_supported = false;
+            if blocked_reason.is_none() {
+                blocked_reason = scoped_track_blocked_reason(&identity_current, &scanned, reviewed);
+            }
         }
         let desired = if reviewed {
             reviewed_desired_track(&current, &scanned)
@@ -990,6 +1000,9 @@ fn prepare_existing_album_scoped_sync(
                     .unwrap_or_default()
     }) {
         fast_supported = false;
+        blocked_reason.get_or_insert_with(|| {
+            "the tracks do not all have the same Album and Album Artist".to_owned()
+        });
     }
     let mut identity_album = desired_album.clone();
     if deleted_tracks.is_empty()
@@ -1012,9 +1025,14 @@ fn prepare_existing_album_scoped_sync(
     } else {
         fast_sync_album_identity_is_supported(&current_album, &desired_album)
     }) || scoped_sync_data_version(conn)? != data_version
-        || !fast_sync_album_tag_edit_is_consistent(&current_album, &desired_album, &tracks)
     {
         fast_supported = false;
+    }
+    if !fast_sync_album_tag_edit_is_consistent(&current_album, &desired_album, &tracks) {
+        fast_supported = false;
+        blocked_reason.get_or_insert_with(|| {
+            "the tracks do not all have the same Year and Publisher".to_owned()
+        });
     }
     let quality_refresh = prepare_scoped_quality_refresh(conn, &tracks)?;
     let changed_tracks = tracks
@@ -1043,6 +1061,7 @@ fn prepare_existing_album_scoped_sync(
         album_id,
         track_count,
         prepared,
+        blocked_reason,
     })
 }
 
@@ -1112,6 +1131,7 @@ pub(crate) fn prepare_existing_file_fast_sync(
         album_id: album_id.clone(),
         track_count,
         prepared: None,
+        blocked_reason: None,
     };
     let mut scan = match crate::folder_sync::scan_existing_track(target_path) {
         Ok(scan) => scan,
@@ -1151,6 +1171,7 @@ pub(crate) fn prepare_existing_file_fast_sync(
     let mut tracks = Vec::with_capacity(track_count);
     let mut target_index = None;
     let mut fast_supported = true;
+    let mut blocked_reason = None;
     for (id, raw_id, raw_row_hash, previous_row_hash, current) in catalog_tracks {
         if current.album_id != album_id
             || current.album_unique_id != current_album.album_unique_id.clone().unwrap_or_default()
@@ -1167,6 +1188,7 @@ pub(crate) fn prepare_existing_file_fast_sync(
                 || !fast_sync_scanned_track_changes_are_supported(&current, &scanned)
             {
                 fast_supported = false;
+                blocked_reason = scoped_track_blocked_reason(&current, &scanned, false);
             }
             target_index = Some(tracks.len());
         }
@@ -1260,6 +1282,7 @@ pub(crate) fn prepare_existing_file_fast_sync(
         album_id,
         track_count,
         prepared,
+        blocked_reason,
     }))
 }
 
@@ -1457,33 +1480,89 @@ fn load_scoped_album(conn: &Connection, album_id: &str) -> Result<ScopedAlbumSta
     .with_context(|| format!("Could not load catalog album {album_id} for Aurora tag sync"))
 }
 
-fn fast_sync_scanned_track_changes_are_supported(current: &TrackRow, scanned: &TrackRow) -> bool {
-    fast_sync_with_duration_probe(current, scanned, || {
-        let path = Path::new(&scanned.file_path).join(&scanned.filename);
-        crate::soulseek::soundcheck::inspect_file(&path, false, 0)
-            .and_then(|result| result.duration_seconds)
-    })
+/// Lengths read from the audio itself, cheapest first. A variable-bitrate MP3 without a
+/// length header has no single answer, so its other readings are tried only when needed.
+fn audio_duration_readings(track: &TrackRow) -> impl Iterator<Item = f64> {
+    let path = Path::new(&track.file_path).join(&track.filename);
+    crate::soulseek::soundcheck::inspect_file(&path, false, 0)
+        .and_then(|result| result.duration_seconds)
+        .into_iter()
+        .chain(
+            std::iter::once_with(move || {
+                crate::soulseek::soundcheck::mp3_headerless_durations(&path)
+            })
+            .flatten(),
+        )
 }
 
-fn fast_sync_with_duration_probe(
+fn catalog_duration_matches_a_reading(
+    current: &TrackRow,
+    readings: impl IntoIterator<Item = f64>,
+) -> bool {
+    readings
+        .into_iter()
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+        .any(|seconds| {
+            fast_sync_durations_are_equivalent(current.time_seconds, Some(seconds.round() as i64))
+        })
+}
+
+fn fast_sync_scanned_track_changes_are_supported(current: &TrackRow, scanned: &TrackRow) -> bool {
+    fast_sync_with_duration_probe(current, scanned, || audio_duration_readings(scanned))
+}
+
+fn fast_sync_with_duration_probe<I: IntoIterator<Item = f64>>(
     current: &TrackRow,
     scanned: &TrackRow,
-    probe: impl FnOnce() -> Option<f64>,
+    probe: impl FnOnce() -> I,
 ) -> bool {
     // TLEN is editable metadata and can disagree with the MPEG stream. Only read the
-    // audio header when it differs from the catalog; preserve the catalog duration.
+    // audio when it differs from the catalog; preserve the catalog duration.
     if fast_sync_durations_are_equivalent(current.time_seconds, scanned.time_seconds) {
         return fast_sync_track_changes_are_supported(current, scanned);
     }
-    let Some(seconds) = probe().filter(|seconds| seconds.is_finite() && *seconds > 0.0) else {
-        return false;
-    };
-    if !fast_sync_durations_are_equivalent(current.time_seconds, Some(seconds.round() as i64)) {
+    if !catalog_duration_matches_a_reading(current, probe()) {
         return false;
     }
     let mut verified = scanned.clone();
     verified.time_seconds = current.time_seconds;
     fast_sync_track_changes_are_supported(current, &verified)
+}
+
+/// Names what an album-sized sync cannot apply to a refused track. Aurora shows this text.
+fn scoped_track_blocked_reason(
+    current: &TrackRow,
+    scanned: &TrackRow,
+    reviewed: bool,
+) -> Option<String> {
+    let name = &scanned.filename;
+    if !reviewed {
+        if current.track_number != scanned.track_number {
+            return Some(format!("\"{name}\" has a new track number"));
+        }
+        if !fast_sync_disc_numbers_are_equivalent(current.disc_number, scanned.disc_number) {
+            return Some(format!("\"{name}\" has a new disc number"));
+        }
+        if scanned.album.is_empty() {
+            return Some(format!("\"{name}\" has no Album tag"));
+        }
+        if scanned.album_artist_display.trim().is_empty() {
+            return Some(format!("\"{name}\" has no Album Artist tag"));
+        }
+    }
+    if !fast_sync_durations_are_equivalent(current.time_seconds, scanned.time_seconds)
+        && !catalog_duration_matches_a_reading(current, audio_duration_readings(scanned))
+    {
+        let seconds = |value: Option<i64>| {
+            value.map_or_else(|| "no length".to_owned(), |value| format!("{value} seconds"))
+        };
+        return Some(format!(
+            "\"{name}\" has a different length than in the catalog ({} instead of {})",
+            seconds(scanned.time_seconds),
+            seconds(current.time_seconds)
+        ));
+    }
+    None
 }
 
 fn fast_sync_track_changes_are_supported(current: &TrackRow, desired: &TrackRow) -> bool {
@@ -1529,16 +1608,7 @@ fn reviewed_track_changes_are_supported(current: &TrackRow, scanned: &TrackRow) 
         && current.filename == scanned.filename;
     same_identity
         && (fast_sync_durations_are_equivalent(current.time_seconds, scanned.time_seconds)
-            || crate::soulseek::soundcheck::inspect_file(
-                &Path::new(&scanned.file_path).join(&scanned.filename),
-                false,
-                0,
-            )
-            .and_then(|result| result.duration_seconds)
-            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-            .is_some_and(|seconds| {
-                fast_sync_durations_are_equivalent(current.time_seconds, Some(seconds.round() as i64))
-            }))
+            || catalog_duration_matches_a_reading(current, audio_duration_readings(scanned)))
 }
 
 fn reviewed_desired_track(current: &TrackRow, scanned: &TrackRow) -> TrackRow {
@@ -6406,8 +6476,81 @@ mod tests {
         assert!(fast_sync_with_duration_probe(
             &current,
             &current,
-            || panic!("matching duration needs no probe")
+            || -> Option<f64> { panic!("matching duration needs no probe") }
         ));
+    }
+
+    #[test]
+    fn fast_sync_accepts_a_catalog_length_from_a_headerless_vbr_mp3() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("Fast Album");
+        fs::create_dir(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let mp3 = folder.join("01 - Track.mp3");
+        // 400 frames at 128 kbps and 400 at 320 kbps, without a Xing or VBRI header.
+        let mut audio = Vec::new();
+        for (rates, size) in [(0x90_u8, 417_usize), (0xe0, 1_044)] {
+            for _ in 0..400 {
+                let start = audio.len();
+                audio.extend_from_slice(&[0xff, 0xfb, rates, 0x64]);
+                audio.resize(start + size, 0);
+            }
+        }
+        let flat = (audio.len() as f64 * 8.0 / 128_000.0).round() as i64;
+        let counted = (800.0_f64 * 1152.0 / 44_100.0).round() as i64;
+        let write = |title: &str| {
+            fs::write(&mp3, &audio).unwrap();
+            let mut tag = Tag::new();
+            tag.set_title(title);
+            tag.set_album("Fast Album");
+            tag.set_artist("Track Artist");
+            tag.set_album_artist("Album Artist");
+            tag.set_genre("Score");
+            tag.set_track(1);
+            tag.set_year(2008);
+            tag.write_to_path(&mp3, Version::Id3v23).unwrap();
+        };
+        for (catalog_seconds, supported) in [(flat, true), (counted, true), (flat + 60, false)] {
+            write("Track Title");
+            let mut initial = scanned_fast_sync_track(&folder, "fast-album");
+            initial.time_seconds = Some(catalog_seconds);
+            initial.time_raw = format_snapshot_duration(catalog_seconds as f64);
+            refresh_fast_sync_row_hash(&mut initial);
+            let (mut conn, _, target_id, _) = fast_sync_database(&initial);
+            write("Changed Title");
+            for candidate in [
+                prepare_existing_file_fast_sync(&conn, &folder, &mp3)
+                    .unwrap()
+                    .expect("cataloged track"),
+                prepare_existing_album_fast_sync(&conn, &folder).unwrap(),
+            ] {
+                assert_eq!(candidate.prepared.is_some(), supported, "{catalog_seconds}");
+                if supported {
+                    assert_eq!(candidate.blocked_reason(), None);
+                    continue;
+                }
+                let error = crate::aurora_bridge::sync_existing_folder(&mut conn, &candidate)
+                    .unwrap_err()
+                    .to_string();
+                assert!(error.contains("background sync requires reviewed reconciliation"));
+                assert!(
+                    error.contains("Reason: \"01 - Track.mp3\" has a different length"),
+                    "{error}"
+                );
+            }
+            if supported {
+                let candidate = prepare_existing_album_fast_sync(&conn, &folder).unwrap();
+                apply_existing_album_fast_sync(&mut conn, &candidate).unwrap();
+                let stored: (String, i64) = conn
+                    .query_row(
+                        "SELECT title, time_seconds FROM tracks WHERE id = ?1",
+                        [target_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(stored, ("Changed Title".to_owned(), catalog_seconds));
+            }
+        }
     }
 
     #[test]
@@ -7852,6 +7995,9 @@ mod tests {
         assert!(error
             .to_string()
             .contains("background sync requires reviewed reconciliation"));
+        assert!(error
+            .to_string()
+            .contains("Reason: \"01 - Track.mp3\" has a new track number. The file edits"));
         assert_eq!(conn.total_changes(), before, "no staging or catalog writes");
         let folder_candidate = prepare_existing_album_fast_sync(&conn, &folder)
             .expect("prepare unsupported whole-folder edit");
